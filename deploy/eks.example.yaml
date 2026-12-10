@@ -11,6 +11,8 @@ data:
   PORT: "8080"
   PUBLIC_ORIGIN: "https://REPLACE_APPROVED_INTERNAL_HOST"
   AWS_REGION: "REPLACE_APPROVED_AWS_REGION"
+  # AWS credentials are supplied by the EKS service account IAM identity.
+  # No AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY or Transcribe API key.
   TRANSCRIPTION_PROVIDER: "amazon"
   ANALYSIS_PROVIDER: "enterprise"
   ANALYSIS_MODEL: "gpt-4o"
@@ -25,6 +27,15 @@ data:
   TRANSCRIBE_LANGUAGE_MODE: "auto"
   MAX_SPEAKERS: "5"
   APP_REQUEST_LIMIT_PER_MINUTE: "40"
+---
+# DevOps must associate this service account with an IAM role via
+# EKS Pod Identity or IRSA. Pod Identity is a cluster association; IRSA
+# requires the approved eks.amazonaws.com/role-arn annotation.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mafer-audio-intelligence
+  namespace: REPLACE_NAMESPACE
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -41,8 +52,9 @@ spec:
     metadata:
       labels: {app: mafer-audio-intelligence}
     spec:
-      # DevOps to bind this service account to an approved IAM role using
-      # EKS Pod Identity or IRSA. Do not add AWS access keys.
+      # DevOps must bind this ServiceAccount to an IAM role using EKS
+      # Pod Identity or IRSA. SDK role credentials are injected by EKS.
+      # Never set AWS_ACCESS_KEY_ID or AWS_SECRET_ACCESS_KEY.
       serviceAccountName: mafer-audio-intelligence
       securityContext:
         runAsNonRoot: true
