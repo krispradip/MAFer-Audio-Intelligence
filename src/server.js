@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {dirname,extname,resolve,sep} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {S3Client,ListObjectsV2Command} from '@aws-sdk/client-s3';
+import {awsRoleOptions,awsRoleStatus} from './aws-role.js';
 import {handle} from '../worker.mjs';
 import {createProcessingGuard} from './processing-guard.js';
 import {createS3Processor} from './s3-processor.js';
@@ -40,11 +41,13 @@ function requiredReady(env){
   const analysis=env.ANALYSIS_PROVIDER||'enterprise';
   const region=env.AWS_REGION||env.AWS_DEFAULT_REGION;
   const storage=Boolean(region&&env.S3_INPUT_BUCKET&&env.S3_OUTPUT_BUCKET);
-  const transcribe=audio==='amazon'&&storage;
+  const awsRole=awsRoleStatus(env);
+  const transcribe=audio==='amazon'&&storage&&awsRole.ready;
   const llm=analysis==='enterprise'&&Boolean(env.ENTERPRISE_AI_ENDPOINT&&env.ENTERPRISE_AI_API_KEY&&
     !String(env.ENTERPRISE_AI_API_KEY).startsWith('vault:'));
   return {ready:transcribe&&llm,transcriptionConfigured:transcribe,intelligenceConfigured:llm,
-    s3Configured:storage,transcriptionProvider:audio,intelligenceProvider:analysis};
+    s3Configured:storage,awsIamConfigured:awsRole.ready,awsAuthMode:awsRole.mode,
+    transcriptionProvider:audio,intelligenceProvider:analysis};
 }
 const publicConfig=env=>({
   transcriptionProvider:env.TRANSCRIPTION_PROVIDER||'amazon',
@@ -56,7 +59,8 @@ const publicConfig=env=>({
   scanEnabled:String(env.S3_PROCESS_ENABLED||'false')==='true',
   configurationSource:'EKS runtime environment and secret bindings',
   runtimeSettingsEditable:false,
-  credentialsSource:'AWS Pod Identity/IRSA and Vault-injected secrets; never returned to browser'
+  awsAuthMode:awsRoleStatus(env).mode,
+  credentialsSource:'EKS IAM role for AWS; Vault for enterprise APIM only'
 });
 export function createAppServer(rawEnv=process.env){
   const env={
@@ -94,15 +98,17 @@ export function createAppServer(rawEnv=process.env){
       else if(path==='/api/operations'&&request.method==='GET')reply=responseJson({ok:true,operations:processor.state});
       else if(path==='/api/connections/health'&&request.method==='GET'){
         const region=env.AWS_REGION||env.AWS_DEFAULT_REGION;
-        if(!region||!env.S3_INPUT_BUCKET||!env.S3_OUTPUT_BUCKET)reply=responseJson({ok:false,s3:'not_configured'},503);
+        const iam=awsRoleStatus(env);
+        if(!region||!env.S3_INPUT_BUCKET||!env.S3_OUTPUT_BUCKET||!iam.ready)
+          reply=responseJson({ok:false,s3:'not_configured',awsAuthMode:iam.mode},503);
         else {
           try{
-            const s3=new S3Client({region});
+            const s3=new S3Client(awsRoleOptions(env));
             await Promise.all([env.S3_INPUT_BUCKET,env.S3_OUTPUT_BUCKET].map(Bucket=>
               s3.send(new ListObjectsV2Command({Bucket,MaxKeys:1,
                 Prefix:Bucket===env.S3_INPUT_BUCKET?(env.S3_INPUT_PREFIX||'01_Incoming/'):(env.S3_OUTPUT_PREFIX||'03_Completed/')}))));
             s3.destroy();
-            reply=responseJson({ok:true,s3:'list_access_verified',region,
+            reply=responseJson({ok:true,s3:'list_access_verified',awsAuthMode:iam.mode,region,
               transcribe:'configured_not_tested',enterpriseAI:'configured_not_tested'});
           }catch(error){reply=responseJson({ok:false,s3:'connection_failed',code:error.name||'UNKNOWN'},503);}
         }
