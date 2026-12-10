@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {awsRoleOptions} from './aws-role.js';
 import {S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand} from '@aws-sdk/client-s3';
 import {TranscribeClient, StartTranscriptionJobCommand, GetTranscriptionJobCommand} from '@aws-sdk/client-transcribe';
 
@@ -55,9 +56,10 @@ function languageSettings(requestedLanguage,env){
   return {IdentifyLanguage:true,LanguageOptions:['en-US','ar-AE']};
 }
 function makeClients(env){
-  const region=env.AWS_REGION||env.AWS_DEFAULT_REGION;
-  if(!region)throw Object.assign(new Error('AWS_REGION is required.'),{code:'AWS_NOT_CONFIGURED'});
-  return {s3:new S3Client({region}),transcribe:new TranscribeClient({region}),region};
+  const options=awsRoleOptions(env);
+  // AWS SDK signs every S3 and Transcribe request with the EKS IAM role.
+  // No Transcribe API key or permanent AWS access key is required.
+  return {s3:new S3Client(options),transcribe:new TranscribeClient(options),region:options.region};
 }
 function objectKey(prefix,suffix){
   const base=safePrefix(prefix);
