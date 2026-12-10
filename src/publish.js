@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {awsRoleOptions} from './aws-role.js';
 import {S3Client,PutObjectCommand} from '@aws-sdk/client-s3';
 import {buildRelativePath} from '../public/local-folders.js';
 
@@ -29,7 +30,7 @@ export async function publishManualPackage(pkg,env){
   check(pkg);
   if(!env.S3_OUTPUT_BUCKET||!(env.AWS_REGION||env.AWS_DEFAULT_REGION))
     throw Error('S3 output destination or AWS Region is not configured.');
-  const s3=new S3Client({region:env.AWS_REGION||env.AWS_DEFAULT_REGION});
+  const s3=new S3Client(awsRoleOptions(env));
   const date=new Date();
   const prefix=pathJoin(env.S3_OUTPUT_PREFIX||'03_Completed/',
     ...buildRelativePath(pkg.metadata,date).slice(1),'run-'+date.toISOString().replace(/[-:.TZ]/g,'')+'-'+randomUUID().slice(0,8));
