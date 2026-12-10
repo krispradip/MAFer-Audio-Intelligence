@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {awsRoleStatus,awsRoleOptions} from '../src/aws-role.js';
+import {createAppServer} from '../src/server.js';
 
 const region={AWS_REGION:'me-central-1'};
 const irsa={...region,AWS_ROLE_ARN:'arn:aws:iam::111122223333:role/service-account',
@@ -41,4 +42,21 @@ test('missing IAM role, ambiguous identity and missing AWS Region fail closed',(
   assert.throws(()=>awsRoleOptions({...irsa,...pod}),{code:'AWS_ROLE_UNAVAILABLE'});
   assert.throws(()=>awsRoleOptions({AWS_ROLE_ARN:irsa.AWS_ROLE_ARN,
     AWS_WEB_IDENTITY_TOKEN_FILE:irsa.AWS_WEB_IDENTITY_TOKEN_FILE}),{code:'AWS_REGION_MISSING'});
+});
+
+test('EKS readiness demands role identity, S3 settings and enterprise APIM independently',()=>{
+  const env={...irsa,S3_INPUT_BUCKET:'input',S3_OUTPUT_BUCKET:'output',
+    S3_PROCESS_ENABLED:'false',TRANSCRIPTION_PROVIDER:'amazon',
+    ANALYSIS_PROVIDER:'enterprise',ENTERPRISE_AI_ENDPOINT:'https://approved.invalid/openai/v1/chat/completions',
+    ENTERPRISE_AI_API_KEY:'synthetic-test-key'};
+  const configured=createAppServer(env).ready();
+  assert.equal(configured.ready,true);
+  assert.equal(configured.awsIamConfigured,true);
+  assert.equal(configured.awsAuthMode,'irsa');
+  const noRole=createAppServer({...env,AWS_ROLE_ARN:'',AWS_WEB_IDENTITY_TOKEN_FILE:''}).ready();
+  assert.equal(noRole.ready,false);
+  assert.equal(noRole.awsAuthMode,'eks_identity_missing');
+  const staticKey=createAppServer({...env,AWS_ACCESS_KEY_ID:'reject'}).ready();
+  assert.equal(staticKey.ready,false);
+  assert.equal(staticKey.awsAuthMode,'static_keys_forbidden');
 });
