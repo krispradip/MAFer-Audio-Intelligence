@@ -1,5 +1,6 @@
 import {SPEAKER_ROLE_PROMPT,normalizeSpeakerRoles} from './speaker-roles.mjs';
 import {amazonTranscribeUpload} from './src/aws-transcribe.js';
+import {awsRoleStatus} from './src/aws-role.js';
 import {enterpriseChatJSON} from './src/enterprise-ai.js';
 /** MAFer Audio Intelligence live MVP. No synthetic responses or persistent customer data. */
 export const MAX_AUDIO_BYTES = 24 * 1024 * 1024;
@@ -79,7 +80,8 @@ function transcriptionProvider(env){return env.TRANSCRIPTION_PROVIDER||'amazon';
 function analysisProvider(env){return env.ANALYSIS_PROVIDER||'enterprise';}
 function configured(env,kind){
   if(kind==='transcribe')return transcriptionProvider(env)==='amazon'&&Boolean(
-    (env.AWS_REGION||env.AWS_DEFAULT_REGION)&&env.S3_INPUT_BUCKET&&env.S3_OUTPUT_BUCKET);
+    (env.AWS_REGION||env.AWS_DEFAULT_REGION)&&env.S3_INPUT_BUCKET&&env.S3_OUTPUT_BUCKET&&
+    awsRoleStatus(env).ready);
   return analysisProvider(env)==='enterprise'&&Boolean(
     env.ENTERPRISE_AI_ENDPOINT&&env.ENTERPRISE_AI_API_KEY&&
     !String(env.ENTERPRISE_AI_API_KEY).startsWith('vault:'));
@@ -110,7 +112,7 @@ async function transcribe(request,env){
   if(transcriptionProvider(env)!=='amazon')
     return fail(503,'INVALID_PROVIDER','Corporate transcription requires Amazon Transcribe.');
   if(!configured(env,'transcribe'))
-    return fail(503,'NOT_CONFIGURED','Amazon Transcribe S3 settings are incomplete.');
+    return fail(503,'NOT_CONFIGURED','Amazon Transcribe requires EKS IAM workload identity and S3 configuration.');
   const declared=Number(request.headers.get('content-length')||0);
   if(declared>MAX_AUDIO_BYTES+1024*1024)
     return fail(413,'TOO_LARGE','Recording exceeds the 24 MB upload limit.');
@@ -160,7 +162,7 @@ async function analyze(request,env){
 
 export async function handle(request,env={}){
   const url=new URL(request.url),path=url.pathname;
-  if(path==='/api/health' && request.method==='GET')return json({ok:true,engineConfigured:configured(env,'transcribe')&&configured(env,'analyze'),rateLimitConfigured:!!env.AUDIO_RATE_LIMITER,transcriptionProvider:transcriptionProvider(env),analysisProvider:analysisProvider(env),transcriptionModel:'amazon-transcribe',analysisModel:env.ANALYSIS_MODEL||'gpt-4o',liveCallsVerified:false});
+  if(path==='/api/health' && request.method==='GET')return json({ok:true,engineConfigured:configured(env,'transcribe')&&configured(env,'analyze'),rateLimitConfigured:!!env.AUDIO_RATE_LIMITER,awsAuthMode:awsRoleStatus(env).mode,transcriptionProvider:transcriptionProvider(env),analysisProvider:analysisProvider(env),transcriptionModel:'amazon-transcribe',analysisModel:env.ANALYSIS_MODEL||'gpt-4o',liveCallsVerified:false});
   if(path.startsWith('/api/')){
     if(!['POST'].includes(request.method))return fail(405,'METHOD_NOT_ALLOWED','This API requires POST.');
     // EKS runtime supplies a processing guard. Corporate ingress must enforce authentication
