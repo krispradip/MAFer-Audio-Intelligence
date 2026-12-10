@@ -20,7 +20,7 @@ This is the **corporate Node.js/EKS source code**, adapted from the personal aud
 
 1. Download this branch and upload its **extracted folder structure** into a dedicated corporate GitHub application/repository, separate from MAFerLens.
 2. Replace placeholders in deploy/eks.example.yaml using your actual corporate namespace, registry, internal hostname, approved AWS region, bucket names and APIM endpoint. This is a template, not a directly deployable manifest.
-3. Configure an independent EKS ServiceAccount with an approved **Pod Identity or IRSA** role; never place static AWS access keys in source, environment templates or the UI.
+3. Configure an independent EKS ServiceAccount with an approved **Pod Identity or IRSA** role; never place static AWS access keys in source, environment templates or the UI. See [DevOps AWS role setup](docs/AWS_IAM_SETUP.md). The app explicitly selects IAM role credentials and fails closed without identity or when static keys are present.
 4. Authorize least-privilege S3 List/Get/Put/Head for approved input/output prefixes, Delete for temporary staging audio, Amazon Transcribe Start/Get, and KMS access when applicable. Verify the Transcribe service can read input and write its output to S3.
 5. Inject ENTERPRISE_AI_API_KEY through Vault or an approved Kubernetes secret integration. ENTERPRISE_AI_ENDPOINT remains a non-secret runtime setting.
 6. Provision the standard corporate internal-only ingress with TLS, authentication, networking and approved outbound paths. Set PUBLIC_ORIGIN to the full corporate HTTPS origin. **No SSO or RBAC middleware has been implemented in this application.**
@@ -35,6 +35,7 @@ Core variables are represented in deploy/eks.example.yaml:
 - PORT = 8080
 - PUBLIC_ORIGIN = corporate HTTPS origin
 - AWS_REGION = approved AWS region
+- EKS role credentials = injected automatically through Pod Identity or IRSA, with no AWS Transcribe key
 - TRANSCRIPTION_PROVIDER = amazon
 - ANALYSIS_PROVIDER = enterprise
 - ANALYSIS_MODEL = approved deployment, e.g. gpt-4o
@@ -69,7 +70,7 @@ The corporate image copies worker.mjs as an internal API module only. It does no
 - GET /api/health — configured provider names and model IDs
 - GET /api/config — effective S3/provider settings, no secrets
 - GET /api/operations — S3 scanner status and recent jobs (per-pod, non-persistent counters)
-- GET /api/connections/health — actual S3 list-access check only; **not** a live Transcribe/APIM test
+- GET /api/connections/health — IAM-authenticated S3 list-access check, with safe auth mode; **not** a live Transcribe/APIM test
 - POST /api/transcribe — upload audio; Amazon Transcribe batch
 - POST /api/identify-speakers — evidence-linked, unverified candidate roles
 - POST /api/analyze — transcript-grounded universal interaction intelligence
