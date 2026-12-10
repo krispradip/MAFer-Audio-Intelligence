@@ -4,6 +4,7 @@ import {handle} from '../worker.mjs';
 
 const endpoint='https://apim-testing.example.org/foundry-customer-care-prod/openai/v1/chat/completions';
 const env={AWS_REGION:'me-central-1',S3_INPUT_BUCKET:'test-input',S3_OUTPUT_BUCKET:'test-output',
+  AWS_ROLE_ARN:'arn:aws:iam::111122223333:role/test-irsa',AWS_WEB_IDENTITY_TOKEN_FILE:'/tmp/ci-token',
   TRANSCRIPTION_PROVIDER:'amazon',ANALYSIS_PROVIDER:'enterprise',ANALYSIS_MODEL:'gpt-4o',
   ENTERPRISE_AI_ENDPOINT:endpoint,ENTERPRISE_AI_API_KEY:'synthetic-test-key',
   AUDIO_RATE_LIMITER:{limit:async()=>({success:true})}};
