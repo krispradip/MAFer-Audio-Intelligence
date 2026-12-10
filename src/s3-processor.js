@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {awsRoleOptions} from './aws-role.js';
 import {S3Client,ListObjectsV2Command,GetObjectCommand,PutObjectCommand,HeadObjectCommand} from '@aws-sdk/client-s3';
 import {amazonTranscribeS3} from './aws-transcribe.js';
 import {handle as intelligenceAPI} from '../worker.mjs';
@@ -77,7 +78,7 @@ export function createS3Processor(env,processingEnv){
     if(input===output||output.startsWith(input)||input.startsWith(output))
       throw Error('S3 input and output prefixes must not overlap.');
   }
-  const s3=new S3Client({region});
+  const s3=new S3Client(awsRoleOptions(env));
   let busy=false,stopped=false,timer;
   async function writePackage(prefix,data){
     for(const [path,body] of Object.entries(data)){
