@@ -8,11 +8,12 @@
   },
   "scripts": {
     "start": "node src/server.js",
-    "check:eks": "node --check src/server.js && node --check src/aws-transcribe.js && node --check src/s3-processor.js && node --check worker.mjs",
+    "check:eks": "node --check src/aws-role.js && node --check src/server.js && node --check src/aws-transcribe.js && node --check src/s3-processor.js && node --check worker.mjs",
     "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.800.0",
-    "@aws-sdk/client-transcribe": "^3.800.0"
+    "@aws-sdk/client-transcribe": "^3.800.0",
+    "@aws-sdk/credential-providers": "^3.800.0"
   }
 }
