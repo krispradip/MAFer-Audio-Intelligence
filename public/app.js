@@ -448,8 +448,10 @@ function uiS3Locations(){
     scanEnabled:$('s3ScanEnabled').checked};
 }
 function checkS3Uri(value){
-  if(value&&!/^s3:\/\/[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\/[^?#%\\\s]+$/.test(value))
-    throw Error('Enter an approved S3 folder such as s3://bucket/01_Incoming/.');
+  // S3 keys may contain spaces. Do not reject the requested
+  // "audiotranscription outputs/" master prefix.
+  if(value&&!/^s3:\/\/[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\/[^?#%\\\u0000-\u001f\u007f]+$/.test(value))
+    throw Error('Enter an S3 folder such as s3://bucket/audiotranscription outputs/.');
 }
 function refreshS3ModeOptions(){
   const inputOption=$('configInputType').querySelector('option[value="s3"]');
@@ -655,7 +657,13 @@ async function loadCorporateRuntime(){
     if(!response.ok||!data.ok)throw Error('Runtime settings unavailable');
     const settings=data.config||{};
     const storage=settings.storage||{};
-    currentCentralStorage={inputUri:storage.inputUri||'',outputUri:storage.outputUri||'',
+    // A centrally saved value takes priority. Helm fallback paths are visible
+    // when SSM is available but no administrator has saved settings yet.
+    const fallbackInput=settings.input?.bucket?'s3://'+settings.input.bucket+'/'+(settings.input.prefix||''):'';
+    const fallbackOutput=settings.output?.bucket?'s3://'+settings.output.bucket+'/'+(settings.output.prefix||''):'';
+    currentCentralStorage={
+      inputUri:storage.inputUri||fallbackInput,
+      outputUri:storage.outputUri||fallbackOutput,
       scanEnabled:storage.scanEnabled===true,state:storage.state||'not_configured'};
     $('runtimeInputLocation').value=currentCentralStorage.inputUri;
     $('runtimeOutputLocation').value=currentCentralStorage.outputUri;
@@ -720,8 +728,13 @@ async function refreshCorporateOperations(){
       $('queueStatus').textContent=ops.current
         ? 'EKS S3 '+ops.current.stage+': '+ops.current.sourceKey
         : ops.status==='disabled'?'Automatic S3 scanner disabled; manual/local mode available.'
-        : ops.status==='not_configured'?'S3 scanner needs a saved input/output path and AWS IAM.'
-        : 'EKS S3 scanner: '+(ops.status||'unknown');
+        : ops.status==='not_configured'?'S3 scanner needs configured input/output paths and AWS IAM.'
+        : ops.scannedObjects>0&&ops.audioObjects===0
+          ? 'Scanned '+ops.scannedObjects+' S3 objects; '+ops.nonAudioObjects+
+            ' non-audio files (e.g. JSON) ignored. No supported audio was found in this scan segment.'
+        : 'EKS S3 scanner: '+(ops.status||'unknown')+
+          ' · '+(ops.audioObjects??0)+' audio / '+(ops.nonAudioObjects??0)+' other objects inspected'+
+          (ops.scanHasMore?' · more folders pending':'');
       const list=$('queueItems');list.replaceChildren();
       for(const row of (ops.recent||[]).slice(0,12)){
         const el=document.createElement('div');el.className='queue-item';
