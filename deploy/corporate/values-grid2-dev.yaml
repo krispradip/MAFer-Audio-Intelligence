@@ -1,0 +1,132 @@
+# Companion copy for corporate chart:
+# charts/grid2-dev/grid/genesys-transcription-service/values-grid2-dev.yaml
+# Change the ECR image tag only through the corporate CI/CD workflow.
+common-app:
+  replicaCount: 1
+  autoscaling:
+    enabled: false
+  fullnameOverride: genesys-transcription-service
+  image:
+    repository: 243060292047.dkr.ecr.eu-west-1.amazonaws.com/genesys-transcription-service
+    tag: main-genesys-transcription-service-19a65407
+    pullPolicy: IfNotPresent
+  serviceAccount:
+    create: true
+    name: genesys-transcription-service
+    annotations:
+      eks.amazonaws.com/role-arn: arn:aws:iam::101800463885:role/genesys-transcription-service-eks-grid2-dev
+  podAnnotations:
+    vault.security.banzaicloud.io/vault-addr: https://vault.cicd.grid2.maf.ae
+    vault.security.banzaicloud.io/vault-path: kubernetes-eks-grid2-dev
+    vault.security.banzaicloud.io/vault-role: genesys-transcription-service-grid2-dev
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+  service:
+    type: ClusterIP
+    ports:
+      - name: http
+        port: 80
+        targetPort: 8080
+  ingress:
+    enabled: true
+    className: nginx
+    annotations:
+      nginx.ingress.kubernetes.io/ssl-redirect: "false"
+      nginx.ingress.kubernetes.io/proxy-body-size: "28m"
+      nginx.ingress.kubernetes.io/proxy-read-timeout: "720"
+      nginx.ingress.kubernetes.io/proxy-send-timeout: "720"
+    hosts:
+      - host: genesys-transcription-service.dev.grid2.maf.ae
+        paths:
+          - path: /
+            pathType: Prefix
+            servicePort: http
+  env:
+    - name: NODE_ENV
+      value: "production"
+    - name: PORT
+      value: "8080"
+    - name: PUBLIC_ORIGIN
+      value: "https://genesys-transcription-service.dev.grid2.maf.ae"
+    - name: AWS_REGION
+      value: "eu-west-1"
+    - name: TRANSCRIPTION_PROVIDER
+      value: "amazon"
+    - name: ANALYSIS_PROVIDER
+      value: "enterprise"
+    - name: ANALYSIS_MODEL
+      value: "gpt-4o"
+    - name: ENTERPRISE_AI_ENDPOINT
+      value: "https://apim-prod-ai-platform.azure-api.net/foundry-customer-care-prod/openai/v1/chat/completions"
+    # Approved reuse of the MAFerLens APIM credential.
+    # DevOps should bind this Vault field to the already approved shared secret.
+    - name: ENTERPRISE_AI_API_KEY
+      value: "vault:secret/data/grid2-dev/genesys-transcription-service/config#ENTERPRISE_AI_API_KEY"
+    - name: APIM_APPLICATION_TAG
+      value: "genesys-transcription-service"
+    # Central storage settings are persisted independently of S3.
+    # DevOps must add ssm:GetParameter and ssm:PutParameter for this parameter
+    # to the IRSA role above; see docs/CENTRAL_S3_CONFIGURATION.md.
+    - name: STORAGE_SSM_PARAMETER_NAME
+      value: "/maf/grid2-dev/genesys-transcription-service/storage"
+    # This is an administrator authorization token, NOT the APIM credential.
+    # Provision the Vault key before enabling this environment entry.
+    # - name: CONFIG_ADMIN_TOKEN
+    #   value: "vault:secret/data/grid2-dev/genesys-transcription-service/config#CONFIG_ADMIN_TOKEN"
+    # S3 is optional for application startup; values are saved from the UI.
+    - name: S3_INPUT_BUCKET
+      value: ""
+    - name: S3_INPUT_PREFIX
+      value: "01_Incoming/"
+    - name: S3_OUTPUT_BUCKET
+      value: ""
+    - name: S3_OUTPUT_PREFIX
+      value: "03_Completed/"
+    - name: S3_PROCESS_ENABLED
+      value: "false"
+    - name: S3_SCAN_INTERVAL_SECONDS
+      value: "90"
+    - name: S3_MAX_BATCH
+      value: "3"
+    - name: TRANSCRIBE_LANGUAGE_MODE
+      value: "auto"
+    - name: MAX_SPEAKERS
+      value: "5"
+    - name: APP_REQUEST_LIMIT_PER_MINUTE
+      value: "40"
+  probes:
+    liveness:
+      enabled: true
+      config:
+        httpGet:
+          path: /api/livez
+          port: 8080
+        initialDelaySeconds: 15
+        periodSeconds: 20
+        timeoutSeconds: 3
+    readiness:
+      enabled: true
+      config:
+        httpGet:
+          path: /readyz
+          port: 8080
+        initialDelaySeconds: 10
+        periodSeconds: 15
+        timeoutSeconds: 3
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 2Gi
