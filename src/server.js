@@ -36,18 +36,22 @@ async function serveAsset(request){
     throw e;
   }
 }
+// Kubernetes readiness checks application availability, not optional external providers.
+// Keep detailed provider configuration independent so disabled integrations are visible.
 function requiredReady(env){
   const audio=env.TRANSCRIPTION_PROVIDER||'amazon';
   const analysis=env.ANALYSIS_PROVIDER||'enterprise';
   const region=env.AWS_REGION||env.AWS_DEFAULT_REGION;
-  const storage=Boolean(region&&env.S3_INPUT_BUCKET&&env.S3_OUTPUT_BUCKET);
+  const s3Configured=Boolean(env.S3_INPUT_BUCKET&&env.S3_OUTPUT_BUCKET);
   const awsRole=awsRoleStatus(env);
-  const transcribe=audio==='amazon'&&storage&&awsRole.ready;
-  const llm=analysis==='enterprise'&&Boolean(env.ENTERPRISE_AI_ENDPOINT&&env.ENTERPRISE_AI_API_KEY&&
+  const transcriptionConfigured=audio==='amazon'&&Boolean(region)&&s3Configured&&awsRole.ready;
+  const intelligenceConfigured=analysis==='enterprise'&&Boolean(env.ENTERPRISE_AI_ENDPOINT&&env.ENTERPRISE_AI_API_KEY&&
     !String(env.ENTERPRISE_AI_API_KEY).startsWith('vault:'));
-  return {ready:transcribe&&llm,transcriptionConfigured:transcribe,intelligenceConfigured:llm,
-    s3Configured:storage,awsIamConfigured:awsRole.ready,awsAuthMode:awsRole.mode,
-    transcriptionProvider:audio,intelligenceProvider:analysis};
+  const s3ScanEnabled=String(env.S3_PROCESS_ENABLED||'false').toLowerCase()==='true';
+  return {ready:true,applicationReady:true,transcriptionConfigured,intelligenceConfigured,
+    s3Configured,awsRegionConfigured:Boolean(region),awsIamConfigured:awsRole.ready,awsAuthMode:awsRole.mode,
+    s3ScanEnabled,transcriptionProvider:audio,intelligenceProvider:analysis,
+    note:'Readiness confirms the running API, not cloud provider connectivity.'};
 }
 const publicConfig=env=>({
   transcriptionProvider:env.TRANSCRIPTION_PROVIDER||'amazon',
