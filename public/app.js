@@ -176,6 +176,10 @@ async function processRecording({automatic=false}={}){
     body.append('audio',file,file.name);
     const lang=$('language').value;
     if(lang!=='auto')body.append('language',lang);
+    // Per-browser S3 locations control only this manual request; no global pod mutation.
+    const storage=storedS3Locations();
+    if(storage.inputUri)body.append('s3InputUri',storage.inputUri);
+    if(storage.outputUri)body.append('s3OutputUri',storage.outputUri);
     const res=await api('transcribe',{body});
     if(!Array.isArray(res.segments)||!res.segments.length||!Array.isArray(res.speakerIds)||!res.speakerIds.length)
       throw Error('Speech provider returned no speaker-labelled timestamped transcript.');
@@ -355,6 +359,31 @@ $('downloadText').addEventListener('click',()=>{try{const pkg=exportPackage(),li
 // Folder automation is intentionally limited to an open desktop browser.
 // EKS S3 queues and unattended HDD watching require their own approved runners.
 const SETTINGS_KEY='mafer-poc-storage-settings-v1';
+let approvedS3Policy={inputAvailable:false,outputAvailable:false};
+function storedStorageSettings(){
+  try{
+    const value=JSON.parse(localStorage.getItem(SETTINGS_KEY)||'{}');
+    return value&&typeof value==='object'&&!Array.isArray(value)?value:{};
+  }catch{return {};}
+}
+function storedS3Locations(){
+  const settings=storedStorageSettings();
+  return {inputUri:settings.inputUri||'',outputUri:settings.outputUri||''};
+}
+function uiS3Locations(){
+  return {inputUri:$('runtimeInputLocation').value.trim(),outputUri:$('runtimeOutputLocation').value.trim()};
+}
+function checkS3Uri(value){
+  if(value&&!/^s3:\/\/[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\/[^?#%\\\s]+$/.test(value))
+    throw Error('Enter a valid S3 folder, e.g. s3://approved-bucket/01_Incoming/. No AWS keys are required.');
+}
+function refreshS3OutputOption(){
+  const option=$('configOutputType').querySelector('option[value="s3"]');
+  if(option)option.disabled=!(approvedS3Policy.outputAvailable&&storedS3Locations().outputUri);
+  if($('configOutputType').value==='s3'&&option?.disabled)
+    $('configOutputType').value='download';
+}
+
 const AUTO_LEDGER_KEY='mafer-local-processed-v1';
 const AUTO_SCAN_INTERVAL_MS=85000; // One file per scan to respect the POC rate limiter.
 const AUTO_SESSION_LIMIT=12; // Avoid unexpected bulk model charges in the public POC.
@@ -395,9 +424,9 @@ async function refreshFolderLabels(){
 }
 function loadPOCConfiguration(){
   try{
-    const settings=JSON.parse(localStorage.getItem(SETTINGS_KEY)||'{}');
-    if(['manual','local'].includes(settings.input))$('configInputType').value=settings.input;
-    if(['download','local'].includes(settings.output))$('configOutputType').value=settings.output;
+    const settings=storedStorageSettings();
+    if(['manual','local','s3'].includes(settings.input))$('configInputType').value=settings.input;
+    if(['download','local','s3'].includes(settings.output))$('configOutputType').value=settings.output;
   }catch{}
   if(!localFoldersSupported()){
     $('selectInputFolder').disabled=true;
@@ -411,7 +440,7 @@ function loadPOCConfiguration(){
 }
 $('saveConfiguration').addEventListener('click',()=>{
   const values=configValues();
-  localStorage.setItem(SETTINGS_KEY,JSON.stringify(values));
+  localStorage.setItem(SETTINGS_KEY,JSON.stringify({...storedStorageSettings(),...values}));
   configMessage(values.input==='local'&&values.output==='local'?
     'Saved. Folder scanning and processing start automatically while this desktop page is open.':
     'Settings saved. Manual upload runs the complete pipeline with one Transcribe click.');
@@ -447,7 +476,8 @@ async function persistConfiguredOutput(){
     return {description:'Complete. Combined JSON download requested; results are available in Interaction Intelligence.'};
   }
   if($('configOutputType').value==='s3'){
-    const published=await api('publish',{headers:{'content-type':'application/json'},body:JSON.stringify(exportPackage())});
+    const published=await api('publish',{headers:{'content-type':'application/json'},
+      body:JSON.stringify({package:exportPackage(),storage:storedS3Locations()})});
     return {description:'Published interaction package to corporate S3: '+published.path};
   }
   throw Error('The selected output adapter is not connected.');
@@ -542,38 +572,51 @@ async function loadCorporateRuntime(){
     const data=await response.json();
     if(!response.ok||!data.ok)throw Error('Runtime settings unavailable');
     const settings=data.config||{};
-    $('runtimeInputLocation').value='s3://'+(settings.input?.bucket||'NOT CONFIGURED')+'/'+(settings.input?.prefix||'');
-    $('runtimeOutputLocation').value='s3://'+(settings.output?.bucket||'NOT CONFIGURED')+'/'+(settings.output?.prefix||'');
+    const chosen=storedS3Locations();
+    $('runtimeInputLocation').value=chosen.inputUri||
+      (settings.input?.bucket?'s3://'+settings.input.bucket+'/'+(settings.input.prefix||''):'');
+    $('runtimeOutputLocation').value=chosen.outputUri||
+      (settings.output?.bucket?'s3://'+settings.output.bucket+'/'+(settings.output.prefix||''):'');
     $('runtimeSpeechProvider').value=settings.transcriptionProvider||'Not configured';
     $('runtimeAnalysisProvider').value=(settings.analysisProvider||'Not configured')+' · '+(settings.analysisModel||'No model');
     const inputReady=Boolean(settings.input?.bucket);
     const outputReady=Boolean(settings.output?.bucket);
+    approvedS3Policy=settings.storagePolicy||{inputAvailable:inputReady,outputAvailable:outputReady};
     // The local folder / download choice belongs to the browser, not to EKS.
     // Never overwrite it simply because a corporate runtime configuration exists.
     const s3InputOption=$('configInputType').querySelector('option[value="s3"]');
     const s3OutputOption=$('configOutputType').querySelector('option[value="s3"]');
     if(s3InputOption)s3InputOption.disabled=!(inputReady&&settings.scanEnabled);
-    if(s3OutputOption)s3OutputOption.disabled=!outputReady;
+    refreshS3OutputOption();
     if($('configInputType').value==='s3'&&!(inputReady&&settings.scanEnabled))
       $('configInputType').value='manual';
-    if($('configOutputType').value==='s3'&&!outputReady)
-      $('configOutputType').value='download';
+    // The output select remains optional; S3 is not required to download locally.
     $('corporateConfigStatus').textContent=
-      inputReady&&outputReady
-        ? (settings.scanEnabled?'S3 scanner active on EKS. Local testing remains optional.':'S3 configured; automatic scanning disabled. Local testing available.')
-        : 'S3 buckets not configured. You can still use manual upload, local-folder settings and JSON downloads; Amazon Transcribe batch needs S3.';
+      approvedS3Policy.inputAvailable&&approvedS3Policy.outputAvailable
+        ? (settings.scanEnabled?'Approved S3 settings available; EKS scanner enabled.':'S3 paths can be saved and tested. EKS scanner is disabled.')
+        : 'S3 access not yet approved. Save paths for later, or continue with local folders/downloads. Amazon Transcribe batch needs S3.';
   }catch(e){
     $('corporateConfigStatus').textContent='Could not read EKS configuration: '+e.message;
   }
 }
-$('corporateHealthCheck').addEventListener('click',async()=>{
-  $('corporateConfigStatus').textContent='Checking S3 connectivity…';
+$('saveS3Paths').addEventListener('click',()=>{
   try{
-    const r=await fetch('/api/connections/health',{cache:'no-store'});
-    const d=await r.json();
-    if(!r.ok||!d.ok)throw Error(d.code||d.s3||'Unable to connect');
-    $('corporateConfigStatus').textContent='S3 listing verified in '+d.region+'. Transcribe and AI calls are not verified by this check.';
-  }catch(e){$('corporateConfigStatus').textContent='S3 health check failed: '+e.message;}
+    const paths=uiS3Locations();
+    checkS3Uri(paths.inputUri);checkS3Uri(paths.outputUri);
+    localStorage.setItem(SETTINGS_KEY,JSON.stringify({...storedStorageSettings(),...paths}));
+    refreshS3OutputOption();
+    $('corporateConfigStatus').textContent='S3 paths saved in this browser. Use Test S3 Connection to check approved IAM access. Background EKS scanning is unchanged.';
+  }catch(e){$('corporateConfigStatus').textContent='Cannot save paths: '+e.message;}
+});
+$('corporateHealthCheck').addEventListener('click',async()=>{
+  $('corporateConfigStatus').textContent='Checking approved S3 locations using EKS IAM role…';
+  try{
+    const paths=uiS3Locations();
+    checkS3Uri(paths.inputUri);checkS3Uri(paths.outputUri);
+    if(!paths.inputUri&&!paths.outputUri)throw Error('Enter at least one S3 path first.');
+    const data=await api('storage/test',{headers:{'content-type':'application/json'},body:JSON.stringify(paths)});
+    $('corporateConfigStatus').textContent='S3 list access verified for '+data.paths.map(p=>p.type).join(' and ')+'. This does not test write access or a Transcribe job.';
+  }catch(e){$('corporateConfigStatus').textContent='S3 connection not ready: '+e.message;}
 });
 async function refreshCorporateOperations(){
   if($('configInputType').value==='local')return;
