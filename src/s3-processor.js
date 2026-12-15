@@ -236,14 +236,16 @@ export function createS3Processor(env,processingEnv){
             sourceKey:item.Key,sourceETag:item.ETag,reason,at:new Date().toISOString(),
             retryInstruction:'Investigate then remove this failure marker to retry.'},env);}
           catch{ /* error stays visible in current pod operations state */ }
-          state.errors.unshift({key:item.Key,message:reason,at:new Date().toISOString()});
+          state.errors.unshift({key:item.Key,code:typeof error.code==='string'?error.code:'S3_SCANNER_FAILED',
+            message:reason,at:new Date().toISOString()});
         }
         state.recent=state.recent.slice(0,20);
         state.errors=state.errors.slice(0,20);
       }
       state.status='idle';state.ready=true;
     }catch(error){
-      state.status='error';state.errors.unshift({message:String(error.message||'S3 scan failed').slice(0,250),at:new Date().toISOString()});
+      state.status='error';state.errors.unshift({code:typeof error.code==='string'?error.code:'S3_SCANNER_FAILED',
+        message:String(error.message||'S3 scan failed').slice(0,250),at:new Date().toISOString()});
       state.errors=state.errors.slice(0,20);
     }finally{state.current=null;busy=false;}
   }
