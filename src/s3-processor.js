@@ -5,20 +5,17 @@ import {amazonTranscribeS3} from './aws-transcribe.js';
 import {handle as intelligenceAPI} from '../worker.mjs';
 import {deriveTimelineMetrics} from '../public/timeline-metrics.js';
 import {metadataFromJson,conversationIdFromFilename} from '../public/metadata.js';
+import {supportedAudioKey,conversationIdFromS3Key,genesysDateParts,
+  mirroredS3OutputPrefix,s3FailureMarkerPath} from './genesys-s3-layout.js';
 
-const AUDIO=/\.(mp3|wav|m4a|flac|ogg|webm|mp4)$/i;
-const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const noSlash=s=>String(s||'').replace(/^\/+/, '').replace(/\/+/g,'/');
 const pathPart=(value,fallback='Unknown')=>String(value||'').trim().replace(/[^a-zA-Z0-9._-]/g,'_').replace(/^\.+/,'').slice(0,90)||fallback;
-const pad=x=>String(x).padStart(2,'0');
 const join=(prefix,...parts)=>[noSlash(prefix).replace(/\/$/,''),...parts].filter(Boolean).join('/');
 const fingerprint=(bucket,key,etag)=>createHash('sha256').update(bucket+'\n'+key+'\n'+String(etag||'')).digest('hex').slice(0,20);
-function outputPrefix(env,meta,date,sourceHash){
-  const interactionId=pathPart(meta.conversationId,'source-'+sourceHash);
-  return join(env.S3_OUTPUT_PREFIX||'03_Completed/',
-    pathPart(meta.bu,'Unassigned'),pathPart(meta.brand,'Unspecified'),
-    pathPart(meta.market,'Unknown'),String(date.getUTCFullYear()),
-    pad(date.getUTCMonth()+1),pad(date.getUTCDate()),interactionId,'run-'+sourceHash);
+function outputPrefix(env,sourceKey,sourceHash){
+  return mirroredS3OutputPrefix({inputKey:sourceKey,
+    inputPrefix:env.S3_INPUT_PREFIX||'01_Incoming/',
+    outputPrefix:env.S3_OUTPUT_PREFIX||'03_Completed/',runId:sourceHash});
 }
 async function exists(s3,bucket,key){
   try{await s3.send(new HeadObjectCommand({Bucket:bucket,Key:key}));return true;}
@@ -41,9 +38,13 @@ async function sourceMetadata(s3,bucket,key){
   const knownBU=['SHARE','VOX','Retail','AMBU'];
   const tagged=parts.map(x=>x.replace(/^bu=/i,'')).find(x=>knownBU.some(v=>v.toLowerCase()===x.toLowerCase()));
   const bu=parsed.bu||knownBU.find(v=>v.toLowerCase()===String(tagged||'').toLowerCase())||'';
-  const conversationId=parsed.conversationId||conversationIdFromFilename(parts.at(-1));
+  // Genesys Cloud puts the conversation ID in the directory name, not
+  // necessarily the recording's file name. Prefer trusted metadata when given.
+  const conversationId=parsed.conversationId||conversationIdFromS3Key(key)||
+    conversationIdFromFilename(parts.at(-1));
   return {...parsed,conversationId,bu,agentName:parsed.agentName||'',
-    brand:parsed.brand||'',market:parsed.market||'',source:'S3 automatic ingestion'};
+    brand:parsed.brand||'',market:parsed.market||'',s3Partition:genesysDateParts(key),
+    source:'S3 automatic ingestion'};
 }
 async function internalRequest(endpoint,data,env){
   const r=await intelligenceAPI(new Request('http://internal.mafer/api/'+endpoint,{
@@ -70,7 +71,9 @@ export function createS3Processor(env,processingEnv){
   const inputBucket=env.S3_INPUT_BUCKET,outputBucket=env.S3_OUTPUT_BUCKET;
   const intervalMs=Math.max(30000,Number(env.S3_SCAN_INTERVAL_SECONDS||90)*1000);
   const state={enabled,ready:false,status:enabled?'initializing':'disabled',
-    scannedAt:null,current:null,completed:0,needsReview:0,failed:0,queued:0,errors:[],recent:[]};
+    scannedAt:null,current:null,completed:0,needsReview:0,failed:0,queued:0,
+    scannedObjects:0,audioObjects:0,nonAudioObjects:0,scanHasMore:false,
+    errors:[],recent:[]};
   if(!enabled)return {state,start(){},stop(){}};
   // The unattended S3 scanner is optional. Bad storage configuration must never
   // prevent the UI, manual testing and independent APIM routes from starting.
@@ -89,7 +92,7 @@ export function createS3Processor(env,processingEnv){
   if(!awsRoleStatus(env).ready)
     return unavailable('S3 scanner requires an approved EKS IAM workload identity.');
   const s3=new S3Client(awsRoleOptions(env));
-  let busy=false,stopped=false,timer;
+  let busy=false,stopped=false,timer,nextContinuationToken;
   async function writePackage(prefix,data){
     for(const [path,body] of Object.entries(data)){
       if(path==='manifest.json')continue;
@@ -102,13 +105,12 @@ export function createS3Processor(env,processingEnv){
   async function processObject(obj){
     const sourceHash=fingerprint(inputBucket,obj.Key,obj.ETag);
     const meta=await sourceMetadata(s3,inputBucket,obj.Key);
-    const date=obj.LastModified instanceof Date?obj.LastModified:new Date();
-    const prefix=outputPrefix(env,meta,date,sourceHash);
+    const prefix=outputPrefix(env,obj.Key,sourceHash);
     const manifestKey=join(prefix,'manifest.json');
     if(await exists(s3,outputBucket,manifestKey))return {skipped:true};
     state.current={sourceKey:obj.Key,stage:'transcription'};
     const transcript=await amazonTranscribeS3({inputBucket,inputKey:obj.Key,
-      requestedLanguage:'',env,outputBucket});
+      requestedLanguage:'',env,outputBucket,outputKeyPrefix:prefix});
     let mapping={},roleSource='needs_human_review',roleLabels=[],intelligence=null,analysis=null;
     const speakerResult=await internalRequest('identify-speakers',{segments:transcript.segments},processingEnv);
     mapping=speakerResult.speakerMapping;
@@ -162,17 +164,38 @@ export function createS3Processor(env,processingEnv){
     if(busy||stopped)return;
     busy=true;state.status='scanning';state.scannedAt=new Date().toISOString();
     try{
-      const result=await s3.send(new ListObjectsV2Command({
-        Bucket:inputBucket,Prefix:noSlash(env.S3_INPUT_PREFIX||'01_Incoming/'),MaxKeys:Math.min(1000,Math.max(1,Number(env.S3_SCAN_MAX_KEYS||500)))
-      }));
-      const files=(result.Contents||[]).filter(x=>x?.Key&&AUDIO.test(x.Key)&&Number(x.Size)>0)
+      // ListObjectsV2 already traverses all nested Genesys folders when given
+      // a tenant-level prefix. Page through keys with a rotating continuation
+      // token so the first 500 objects cannot permanently hide later recordings.
+      const cap=Math.max(100,Math.min(10000,Number(env.S3_SCAN_MAX_KEYS||2500)));
+      const all=[];let cursor=nextContinuationToken,remaining=cap;
+      do{
+        const page=await s3.send(new ListObjectsV2Command({
+          Bucket:inputBucket,Prefix:noSlash(env.S3_INPUT_PREFIX||'01_Incoming/'),
+          MaxKeys:Math.min(1000,remaining),
+          ...(cursor?{ContinuationToken:cursor}:{})
+        }));
+        const objects=page.Contents||[];
+        all.push(...objects);
+        remaining-=Math.max(1,objects.length);
+        cursor=page.IsTruncated&&page.NextContinuationToken?page.NextContinuationToken:undefined;
+      }while(cursor&&remaining>0&&!stopped);
+      nextContinuationToken=cursor;
+      state.scanHasMore=Boolean(cursor);
+      state.scannedObjects=all.filter(x=>x?.Key&&Number(x.Size)>0).length;
+      const files=all.filter(x=>x?.Key&&supportedAudioKey(x.Key)&&Number(x.Size)>0)
         .sort((a,b)=>new Date(a.LastModified)-new Date(b.LastModified));
+      state.audioObjects=files.length;
+      state.nonAudioObjects=all.filter(x=>x?.Key&&!supportedAudioKey(x.Key)&&Number(x.Size)>0).length;
       const batchLimit=Math.max(1,Math.min(25,Number(env.S3_MAX_BATCH||3)));
       state.queued=files.length;
       let attempts=0;
       for(const item of files){
         if(attempts>=batchLimit)break;
-        const failureKey=join(env.S3_OUTPUT_PREFIX||'03_Completed/','_failures',fingerprint(inputBucket,item.Key,item.ETag)+'.json');
+        const hash=fingerprint(inputBucket,item.Key,item.ETag);
+        const failureKey=s3FailureMarkerPath({inputKey:item.Key,
+          inputPrefix:env.S3_INPUT_PREFIX||'01_Incoming/',
+          outputPrefix:env.S3_OUTPUT_PREFIX||'03_Completed/',runId:hash});
         state.current={sourceKey:item.Key,stage:'starting'};
         try{
           if(await exists(s3,outputBucket,failureKey))continue;
