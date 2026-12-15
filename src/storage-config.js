@@ -93,7 +93,11 @@ export function applyCentralStorage(env,config) {
   // SSM config is authoritative once activated; a missing SSM parameter can
   // safely initialize with empty paths and keep the application available.
   const configStatus=config?.status||'not_configured';
-  if(configStatus==='not_configured')return {...env,S3_PROCESS_ENABLED:'false'};
+  // A Helm-supplied path can support manual recording transcription before
+  // the first SSM save. Never activate the unattended scanner just because
+  // a path exists: automatic processing is an explicit administrator opt-in.
+  if(configStatus==='not_configured'||configStatus==='empty')
+    return {...env,S3_PROCESS_ENABLED:'false'};
   const normalized=validateCentralStorage(env,config?.settings||{});
   const input=normalized.inputUri?parseS3Uri(normalized.inputUri):null;
   const output=normalized.outputUri?parseS3Uri(normalized.outputUri):null;
