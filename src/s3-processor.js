@@ -29,7 +29,7 @@ async function readJson(s3,bucket,key){
   if(text.length>256*1024)throw Error('Metadata sidecar too large.');
   return JSON.parse(text);
 }
-async function sourceMetadata(s3,bucket,key){
+export async function sourceMetadata(s3,bucket,key){
   const conversationFromPath=conversationIdFromS3Key(key);
   let raw=null,metadataKey='';
   for(const candidate of candidateGenesysMetadataKeys(key)){
