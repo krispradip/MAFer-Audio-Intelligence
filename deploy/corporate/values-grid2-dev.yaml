@@ -68,10 +68,11 @@ common-app:
       value: "gpt-4o"
     - name: ENTERPRISE_AI_ENDPOINT
       value: "https://apim-prod-ai-platform.azure-api.net/foundry-customer-care-prod/openai/v1/chat/completions"
-    # Approved reuse of the MAFerLens APIM credential.
-    # DevOps should bind this Vault field to the already approved shared secret.
+    # Reuse the exact approved MAFerLens APIM Vault field.
+    # The source key is named GEMINI_API_KEY in QA.MAFer.AI's existing Vault config.
+    # The Node service consumes it through ENTERPRISE_AI_API_KEY.
     - name: ENTERPRISE_AI_API_KEY
-      value: "vault:secret/data/grid2-dev/genesys-transcription-service/config#ENTERPRISE_AI_API_KEY"
+      value: "vault:secret/data/grid2-dev/qamaferai/config#GEMINI_API_KEY"
     - name: APIM_APPLICATION_TAG
       value: "genesys-transcription-service"
     # Central storage settings are persisted independently of S3.
