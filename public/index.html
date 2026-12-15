@@ -59,6 +59,14 @@
 </section>
 <section id="pageOperations" class="app-page" data-page="operations" hidden>
 <div class="page-heading"><h1>Operations &amp; Health</h1><p>Processing progress, provider status and connection diagnostics.</p></div>
+<section class="panel ops-overview">
+  <div class="panel-title"><div><h2>Service health</h2><p class="tiny">Live configuration status and recent failures (not a provider connectivity guarantee).</p></div>
+    <span id="opsOverallBadge" class="ops-health-badge ops-health-neutral" role="status">Checking…</span></div>
+  <div class="panel-body">
+    <p id="opsHealthSummary" class="helper">Loading live diagnostics…</p>
+    <p class="tiny" id="opsFailuresCount">Recent failures: checking…</p>
+  </div>
+</section>
 <section class="panel queue-panel"><div class="panel-title"><div><h2>Automatic processing</h2><p class="tiny">Local HDD scans while the page is open; S3 requires the corporate processing service.</p></div></div>
   <div class="panel-body"><div class="queue-stats"><div><small>Queue</small><strong id="queueCount">0</strong></div><div><small>Completed</small><strong id="queueCompleted">0</strong></div><div><small>Needs attention</small><strong id="queueFailed">0</strong></div></div>
   <p class="helper" id="queueStatus">No automatic folder configured.</p><div id="queueItems" class="queue-items" aria-live="polite"></div>
@@ -72,6 +80,18 @@
   <div class="service-detail"><span>MAFerLens APIM</span><strong id="opsApimStatus">Checking…</strong></div>
   <div class="service-detail"><span>Live processing configuration</span><strong id="protectionStatus">Checking…</strong></div><div class="service-detail"><span>Transcription model</span><strong id="sttModel">—</strong></div><div class="service-detail"><span>Analysis model</span><strong id="llmModel">—</strong></div><div class="service-detail"><span>Last request</span><strong id="lastRequest">None</strong></div><button id="refreshHealth" class="button outline fill">↻ Check configuration</button><p class="tiny">Configured status is not a claim that a provider call has succeeded. Real upload requests verify connectivity.</p></div></section>
 <section class="panel rail-card"><div class="panel-title"><h2>Processing safeguards</h2></div><div class="panel-body"><p class="small-item">✓ No synthetic transcript or summary fallback</p><p class="small-item">✓ Timestamp validation blocks invalid output</p><p class="small-item">✓ Human confirmation of speaker roles</p><p class="small-item">✓ No fabricated CRM updates or QA scores</p><p class="tiny">Audio is sent to the configured Amazon Transcribe service when that provider is active. Production recordings require approved IAM, ingress authentication, security and retention controls.</p></div></section></div>
+</section>
+<section class="panel ops-events-panel">
+  <div class="panel-title"><div><h2>Recent diagnostic events</h2>
+    <p class="tiny">Only error codes, components, times and response statuses are shown. No audio, transcripts, customer details or API keys are recorded.</p></div>
+    <span id="opsLogCount" class="ops-log-count">0 events</span></div>
+  <div class="panel-body">
+    <div id="opsEventLog" class="ops-events" aria-live="polite">
+      <p class="helper">Checking the service event log…</p>
+    </div>
+    <p class="tiny">Events in this panel are held in the current pod's memory and reset on restart. Kubernetes log aggregation retains structured entries according to corporate policy.</p>
+  </div>
+</section>
 </section>
 <section id="pageConfig" class="app-page" data-page="configuration" hidden>
 <section id="configPanel" class="panel config-panel">
