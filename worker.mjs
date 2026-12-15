@@ -1,6 +1,7 @@
 import {SPEAKER_ROLE_PROMPT,normalizeSpeakerRoles} from './speaker-roles.mjs';
 import {amazonTranscribeUpload} from './src/aws-transcribe.js';
 import {awsRoleStatus} from './src/aws-role.js';
+import {resolveManualStorage} from './src/storage-config.js';
 import {enterpriseChatJSON} from './src/enterprise-ai.js';
 /** MAFer Audio Intelligence live MVP. No synthetic responses or persistent customer data. */
 export const MAX_AUDIO_BYTES = 24 * 1024 * 1024;
@@ -112,8 +113,6 @@ async function identifySpeakers(request,env){
 async function transcribe(request,env){
   if(transcriptionProvider(env)!=='amazon')
     return fail(503,'INVALID_PROVIDER','Corporate transcription requires Amazon Transcribe.');
-  if(!configured(env,'transcribe'))
-    return fail(503,'NOT_CONFIGURED','Amazon Transcribe requires EKS IAM workload identity and S3 configuration.');
   const declared=Number(request.headers.get('content-length')||0);
   if(declared>MAX_AUDIO_BYTES+1024*1024)
     return fail(413,'TOO_LARGE','Recording exceeds the 24 MB upload limit.');
@@ -129,7 +128,13 @@ async function transcribe(request,env){
     !['video/mp4','application/octet-stream'].includes(audio.type)))
     return fail(415,'UNSUPPORTED_AUDIO','Unsupported audio format.');
   const requestedLang=text(incoming.get('language'),12);
-  const result=await amazonTranscribeUpload(audio,requestedLang,env);
+  const selected=resolveManualStorage(env,{
+    inputUri:incoming.get('s3InputUri')||'',
+    outputUri:incoming.get('s3OutputUri')||''
+  });
+  if(!configured(selected,'transcribe'))
+    return fail(503,'NOT_CONFIGURED','Amazon Transcribe batch requires an approved S3 input/output location and EKS IAM identity. The application and local downloads remain available.');
+  const result=await amazonTranscribeUpload(audio,requestedLang,selected);
   let segments;
   try{segments=cleanSegments(result.segments);}
   catch(e){e.stage=e.stage||'timestamp-validation';throw e;}
