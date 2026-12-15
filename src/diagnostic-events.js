@@ -16,6 +16,7 @@ const CODES={
   ADMIN_AUTH_INVALID:'Administrator authorization failed.',
   S3_CONNECTION_FAILED:'S3 connection check failed. Check IAM, bucket policy and network access.',
   S3_SCANNER_FAILED:'Automatic S3 processing reported a failure.',
+  S3_NO_SUPPORTED_AUDIO:'S3 scanner found objects but no supported audio files. JSON metadata is not an audio recording.',
   CONFIG_STORE_RECOVERED:'Central storage configuration connection recovered.',
   S3_STORAGE_NOT_CONFIGURED:'S3 input/output is not yet configured (optional until audio batch processing).',
   APIM_NOT_CONFIGURED:'APIM endpoint or credential is missing; AI analysis is unavailable.',
@@ -80,6 +81,8 @@ export function operationalStatus({central={},integrations={},scanner={},logs={}
     failures.push('Central storage configuration is unavailable.');
   else if(central.status==='not_configured')
     notices.push('Central SSM configuration is not provisioned.');
+  if(scanner.enabled&&scanner.scannedObjects>0&&scanner.audioObjects===0)
+    notices.push('S3 objects found, but no supported audio files in the last scan segment. JSON objects are ignored by transcription.');
   if(scanner.status==='error')
     failures.push('Automatic S3 scanner encountered an error.');
   else if(scanner.status==='not_configured'&&scanner.enabled)
