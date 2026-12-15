@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {awsRoleOptions} from './aws-role.js';
+import {awsRoleOptions,awsRoleStatus} from './aws-role.js';
 import {S3Client,ListObjectsV2Command,GetObjectCommand,PutObjectCommand,HeadObjectCommand} from '@aws-sdk/client-s3';
 import {amazonTranscribeS3} from './aws-transcribe.js';
 import {handle as intelligenceAPI} from '../worker.mjs';
@@ -72,12 +72,22 @@ export function createS3Processor(env,processingEnv){
   const state={enabled,ready:false,status:enabled?'initializing':'disabled',
     scannedAt:null,current:null,completed:0,needsReview:0,failed:0,queued:0,errors:[],recent:[]};
   if(!enabled)return {state,start(){},stop(){}};
-  if(!region||!inputBucket||!outputBucket)throw Error('AWS_REGION, S3_INPUT_BUCKET and S3_OUTPUT_BUCKET required.');
+  // The unattended S3 scanner is optional. Bad storage configuration must never
+  // prevent the UI, manual testing and independent APIM routes from starting.
+  const unavailable=reason=>{
+    state.status='not_configured';
+    state.errors.push(reason);
+    return {state,start(){},stop(){}};
+  };
+  if(!region||!inputBucket||!outputBucket)
+    return unavailable('S3 scanner requires AWS_REGION, S3_INPUT_BUCKET and S3_OUTPUT_BUCKET.');
   if(inputBucket===outputBucket){
     const input=noSlash(env.S3_INPUT_PREFIX||'01_Incoming/'),output=noSlash(env.S3_OUTPUT_PREFIX||'03_Completed/');
     if(input===output||output.startsWith(input)||input.startsWith(output))
-      throw Error('S3 input and output prefixes must not overlap.');
+      return unavailable('S3 input and output prefixes must not overlap.');
   }
+  if(!awsRoleStatus(env).ready)
+    return unavailable('S3 scanner requires an approved EKS IAM workload identity.');
   const s3=new S3Client(awsRoleOptions(env));
   let busy=false,stopped=false,timer;
   async function writePackage(prefix,data){
