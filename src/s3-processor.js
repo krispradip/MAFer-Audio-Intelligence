@@ -183,7 +183,11 @@ export function createS3Processor(env,processingEnv){
       nextContinuationToken=cursor;
       state.scanHasMore=Boolean(cursor);
       state.scannedObjects=all.filter(x=>x?.Key&&Number(x.Size)>0).length;
-      const files=all.filter(x=>x?.Key&&supportedAudioKey(x.Key)&&Number(x.Size)>0)
+      // Manual upload uses temporary audio under _manual_staging/. Never
+      // ingest temporary files again while another request is transcribing.
+      const stagingPrefix=join(env.S3_INPUT_PREFIX||'01_Incoming/','_manual_staging')+'/';
+      const files=all.filter(x=>x?.Key&&!x.Key.startsWith(stagingPrefix)&&
+          supportedAudioKey(x.Key)&&Number(x.Size)>0)
         .sort((a,b)=>new Date(a.LastModified)-new Date(b.LastModified));
       state.audioObjects=files.length;
       state.nonAudioObjects=all.filter(x=>x?.Key&&!supportedAudioKey(x.Key)&&Number(x.Size)>0).length;
