@@ -11,6 +11,7 @@ import {createS3Processor} from './s3-processor.js';
 import {publishManualPackage} from './publish.js';
 import {parseS3Uri,validateCentralStorage,applyCentralStorage,storagePolicySummary} from './storage-config.js';
 import {createCentralStorageStore} from './central-storage-store.js';
+import {createDiagnosticEvents,operationComponent,operationalStatus} from './diagnostic-events.js';
 
 // Same Node.js 24 EKS pattern as corporate MAFerLens: serve public/ and APIs on 8080.
 const PUBLIC_DIR=resolve(dirname(fileURLToPath(import.meta.url)),'../public');
@@ -104,6 +105,9 @@ export function createAppServer(rawEnv=process.env,dependencies={}){
   const applicationEnv={...env,AUDIO_RATE_LIMITER:createProcessingGuard({
     limit:Math.max(5,Number(env.APP_REQUEST_LIMIT_PER_MINUTE||40))})};
   const store=dependencies.store||createCentralStorageStore(env);
+  const diagnostics=dependencies.diagnostics||createDiagnosticEvents({maxEvents:env.DIAGNOSTIC_LOG_MAX_EVENTS||150});
+  let previousCentralStatus=null;
+  let previousScannerFailureKey='';
   let processor=createS3Processor({...env,S3_PROCESS_ENABLED:'false'},applicationEnv);
   let scanSignature='';
   async function runtime(){
@@ -112,6 +116,13 @@ export function createAppServer(rawEnv=process.env,dependencies={}){
     catch(error){
       central={settings:{inputUri:'',outputUri:'',scanEnabled:false},
         status:'unavailable',source:'ssm',errorCode:error.code||'STORAGE_SETTINGS_UNAVAILABLE'};
+    }
+    if(central.status!==previousCentralStatus){
+      if(central.status==='unavailable'||central.status==='invalid')
+        diagnostics.record({component:'configuration',code:central.errorCode||'STORAGE_SETTINGS_UNAVAILABLE',level:'error'});
+      else if(previousCentralStatus==='unavailable'||previousCentralStatus==='invalid')
+        diagnostics.record({component:'configuration',code:'CONFIG_STORE_RECOVERED',level:'info'});
+      previousCentralStatus=central.status;
     }
     let effective;
     try{effective=central.status==='unavailable'
@@ -133,6 +144,16 @@ export function createAppServer(rawEnv=process.env,dependencies={}){
         if(server.listening)processor.start();
       }
     }
+    const scannerError=processor.state.errors?.[0];
+    const failureKey=processor.state.status==='error'||(processor.state.failed||0)>0
+      ? [processor.state.status,processor.state.failed||0,
+          typeof scannerError==='object'?scannerError.at||'':''].join('|')
+      : '';
+    if(failureKey&&failureKey!==previousScannerFailureKey){
+      diagnostics.record({component:'scanner',code:'S3_SCANNER_FAILED',level:'error'});
+      previousScannerFailureKey=failureKey;
+    }
+    if(!failureKey)previousScannerFailureKey='';
     return {effective,central};
   }
   const origin=new URL(env.PUBLIC_ORIGIN||'http://localhost:8080').origin;
@@ -165,17 +186,23 @@ export function createAppServer(rawEnv=process.env,dependencies={}){
       }
       else if(path==='/api/operations'&&request.method==='GET'){
         const {effective,central}=await runtime();
+        const integration=requiredReady(effective);
+        const logSummary=diagnostics.snapshot({limit:20});
         reply=responseJson({ok:true,operations:processor.state,storage:{...central.settings,state:central.status},
-          integration:requiredReady(effective)});
+          integration,health:operationalStatus({central,integrations:integration,scanner:processor.state,logs:logSummary}),
+          logs:logSummary});
       }
       else if(path==='/api/diagnostics'&&request.method==='GET'){
         const {effective,central}=await runtime();
+        const integration=requiredReady(effective);
+        const logs=diagnostics.snapshot({limit:30});
         reply=responseJson({ok:true,app:{ready:true},
-          integrations:requiredReady(effective),
+          integrations:integration,
           storage:{...central.settings,state:central.status,errorCode:central.errorCode||null},
           operations:processor.state,model:effective.ANALYSIS_MODEL||'gpt-4o',
-          checkedAt:new Date().toISOString(),
-          note:'Configuration visibility only. Use Test S3 to verify AWS access.'});
+          health:operationalStatus({central,integrations:integration,scanner:processor.state,logs}),
+          logs,checkedAt:new Date().toISOString(),
+          note:'Configuration is not live provider connectivity verification. Logs are per-pod; use Kubernetes log collection for long-term history.'});
       }
       else if(path==='/api/storage/settings'&&request.method==='GET'){
         const {central}=await runtime();
@@ -278,6 +305,17 @@ export function createAppServer(rawEnv=process.env,dependencies={}){
         const {effective}=path==='/api/health'?await runtime():{effective:env};
         reply=await handle(request,{...applicationEnv,...effective,ASSETS:{fetch:serveAsset}});
       }
+      // Record only a sanitized operation category/status/code; never log customer payloads,
+      // S3 object keys, prompts, token values or upstream messages.
+      if(path.startsWith('/api/')&&reply.status>=400){
+        let code='UNKNOWN_API_FAILURE';
+        try{
+          const failure=await reply.clone().json();
+          code=failure?.error?.code||failure?.code||code;
+        }catch{}
+        diagnostics.record({level:reply.status>=500?'error':'warning',
+          component:operationComponent(path),code,httpStatus:reply.status});
+      }
       outgoing.writeHead(reply.status,Object.fromEntries(reply.headers));
       if(incoming.method==='HEAD')outgoing.end();
       else outgoing.end(Buffer.from(await reply.arrayBuffer()));
@@ -285,7 +323,7 @@ export function createAppServer(rawEnv=process.env,dependencies={}){
       if(!outgoing.headersSent)outgoing.writeHead(500,{'content-type':'application/json','cache-control':'no-store'});
       outgoing.end(JSON.stringify({ok:false,error:{code:'SERVER_ERROR',message:'Internal server error'}}));
       // Avoid logging request bodies or customer audio.
-      console.error('MAFer API failure:',error?.name||'Error');
+      diagnostics.record({level:'error',component:'application',code:'UNKNOWN_API_FAILURE',httpStatus:500});
     }
   });
   let poller=null;
@@ -300,7 +338,7 @@ export function createAppServer(rawEnv=process.env,dependencies={}){
     if(poller)clearInterval(poller);
     poller=null;processor.stop();store.close?.();
   }
-  return {server,get processor(){return processor;},ready:()=>requiredReady(env),start,stop};
+  return {server,get processor(){return processor;},diagnostics,ready:()=>requiredReady(env),start,stop};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
   const {server,start,stop}=createAppServer();
