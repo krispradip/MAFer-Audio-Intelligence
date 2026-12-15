@@ -84,19 +84,23 @@ common-app:
     # Provision the Vault key before enabling this environment entry.
     # - name: CONFIG_ADMIN_TOKEN
     #   value: "vault:secret/data/grid2-dev/genesys-transcription-service/config#CONFIG_ADMIN_TOKEN"
-    # S3 is optional for application startup; values are saved from the UI.
+    # Genesys Cloud export input and mirrored transcription output.
+    # These paths are safe Helm defaults until central settings are saved in SSM.
+    # Do not enable automatic scanning until S3 IAM and actual audio are verified.
     - name: S3_INPUT_BUCKET
-      value: ""
+      value: "external-genesys-cloud-2"
     - name: S3_INPUT_PREFIX
-      value: "01_Incoming/"
+      value: "f075b438-943c-489a-8749-8a2cc477617d/"
     - name: S3_OUTPUT_BUCKET
-      value: ""
+      value: "external-genesys-cloud-2"
     - name: S3_OUTPUT_PREFIX
-      value: "03_Completed/"
+      value: "audiotranscription outputs/"
     - name: S3_PROCESS_ENABLED
       value: "false"
     - name: S3_SCAN_INTERVAL_SECONDS
       value: "90"
+    - name: S3_SCAN_MAX_KEYS
+      value: "2500"
     - name: S3_MAX_BATCH
       value: "3"
     - name: TRANSCRIBE_LANGUAGE_MODE
