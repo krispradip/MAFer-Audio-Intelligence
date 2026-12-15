@@ -103,7 +103,8 @@ async function identifySpeakers(request,env){
     .filter((s,i)=>i<80||i>=segments.length-20);
   const model=env.ANALYSIS_MODEL||'gpt-4o';
   const raw=await enterpriseChatJSON({
-    env,model,system:SPEAKER_ROLE_PROMPT,user:{segments:subset},maxTokens:2048
+    env,model,system:SPEAKER_ROLE_PROMPT,user:{segments:subset},maxTokens:2048,
+    operation:"speaker-identification"
   });
   return json({ok:true,...normalizeSpeakerRoles(raw,segments),model,usage:null});
 }
@@ -152,7 +153,7 @@ async function analyze(request,env){
     speakerMappingSource:verified.speakerMappingSource,
     segments:verified.segments.map((s,index)=>({index,...s}))};
   const raw=await enterpriseChatJSON({env,model,system:SYSTEM,user:userData,
-    maxTokens:Number(env.ANALYSIS_MAX_TOKENS||8192)});
+    maxTokens:Number(env.ANALYSIS_MAX_TOKENS||8192),operation:"interaction-analysis"});
   const insights=normalizeIntelligence(raw,verified.segments.length,Object.keys(verified.speakerMapping));
   return json({ok:true,outputSchemaVersion:'1.1',analysisSource:'Transcript evidence only',
     summaryModel:model,metadata:verified.metadata,speakerMapping:verified.speakerMapping,
