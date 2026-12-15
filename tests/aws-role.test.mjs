@@ -79,12 +79,12 @@ test('EKS app readiness does not depend on optional S3, IAM or APIM',()=>{
   assert.equal(staticKey.awsAuthMode,'static_keys_forbidden');
 });
 
-test('unconfigured S3 poller degrades only that capability, not the application',()=>{
+test('application starts with disabled scanner before central storage settings are loaded',()=>{
   const env={...irsa,S3_INPUT_BUCKET:'',S3_OUTPUT_BUCKET:'',S3_PROCESS_ENABLED:'true'};
   const app=createAppServer(env);
   assert.equal(app.ready().ready,true);
   assert.equal(app.processor.state.ready,false);
-  assert.equal(app.processor.state.status,'not_configured');
+  assert.equal(app.processor.state.status,'disabled');
 });
 
 test('/readyz returns HTTP 200 without S3 or APIM while status explains missing providers',async()=>{
