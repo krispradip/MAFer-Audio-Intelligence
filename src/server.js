@@ -8,6 +8,7 @@ import {handle} from '../worker.mjs';
 import {createProcessingGuard} from './processing-guard.js';
 import {createS3Processor} from './s3-processor.js';
 import {publishManualPackage} from './publish.js';
+import {resolveManualStorage,storagePolicySummary} from './storage-config.js';
 
 // Same Node.js 24 EKS pattern as corporate MAFerLens: serve public/ and APIs on 8080.
 const PUBLIC_DIR=resolve(dirname(fileURLToPath(import.meta.url)),'../public');
@@ -64,6 +65,7 @@ const publicConfig=env=>({
   configurationSource:'EKS runtime environment and secret bindings',
   runtimeSettingsEditable:false,
   awsAuthMode:awsRoleStatus(env).mode,
+  storagePolicy:storagePolicySummary(env),
   credentialsSource:'EKS IAM role for AWS; Vault for enterprise APIM only'
 });
 export function createAppServer(rawEnv=process.env){
@@ -116,6 +118,33 @@ export function createAppServer(rawEnv=process.env){
               transcribe:'configured_not_tested',enterpriseAI:'configured_not_tested'});
           }catch(error){reply=responseJson({ok:false,s3:'connection_failed',code:error.name||'UNKNOWN'},503);}
         }
+      }else if(path==='/api/storage/test'&&request.method==='POST'){
+        const submittedOrigin=request.headers.get('origin');
+        if(submittedOrigin&&submittedOrigin!==origin)
+          reply=responseJson({ok:false,error:{code:'ORIGIN_REJECTED',message:'Cross-origin processing blocked.'}},403);
+        else {
+          try{
+            const raw=Buffer.concat(chunks).toString('utf8');
+            if(raw.length>2500)throw Object.assign(new Error('S3 path request too long.'),{status:413,code:'S3_PATH_INVALID'});
+            const requested=JSON.parse(raw);
+            const selected=resolveManualStorage(env,requested);
+            const targets=[];
+            if(requested.inputUri)targets.push({type:'input',bucket:selected.S3_INPUT_BUCKET,prefix:selected.S3_INPUT_PREFIX});
+            if(requested.outputUri)targets.push({type:'output',bucket:selected.S3_OUTPUT_BUCKET,prefix:selected.S3_OUTPUT_PREFIX});
+            if(!targets.length)throw Object.assign(new Error('Enter at least one S3 path to test.'),{status:422,code:'S3_PATH_INVALID'});
+            const s3=new S3Client(awsRoleOptions(selected));
+            try{
+              for(const item of targets)
+                await s3.send(new ListObjectsV2Command({Bucket:item.bucket,Prefix:item.prefix,MaxKeys:1}));
+            }finally{s3.destroy();}
+            reply=responseJson({ok:true,s3:'list_access_verified',paths:targets.map(x=>({type:x.type,path:'s3://'+x.bucket+'/'+x.prefix})),
+              note:'S3 list access verified. Upload/write and Transcribe job permissions are not tested.'});
+          }catch(error){
+            reply=responseJson({ok:false,error:{code:error.code||error.name||'S3_CONNECTION_FAILED',
+              message:error.status?error.message:'S3 IAM/List permission or network check failed.'}},
+              Number.isInteger(error.status)?error.status:503);
+          }
+        }
       }else if(path==='/api/publish'&&request.method==='POST'){
         const submittedOrigin=request.headers.get('origin');
         if(submittedOrigin&&submittedOrigin!==origin)reply=responseJson({ok:false,error:{code:'ORIGIN_REJECTED',message:'Cross-origin processing blocked.'}},403);
@@ -123,9 +152,11 @@ export function createAppServer(rawEnv=process.env){
           try{
             const raw=Buffer.concat(chunks).toString('utf8');
             if(raw.length>300000)throw Error('Output JSON exceeds the allowed size.');
-            const value=await publishManualPackage(JSON.parse(raw),env);
+            const requestData=JSON.parse(raw);
+            const selected=requestData?.storage?resolveManualStorage(env,requestData.storage):env;
+            const value=await publishManualPackage(requestData?.package||requestData,selected);
             reply=responseJson({ok:true,...value});
-          }catch(error){reply=responseJson({ok:false,error:{code:'PUBLISH_FAILED',message:String(error.message||'Unable to save output').slice(0,230)}},422);}
+          }catch(error){reply=responseJson({ok:false,error:{code:error.code||'PUBLISH_FAILED',message:String(error.message||'Unable to save output').slice(0,230)}},Number.isInteger(error.status)?error.status:422);}
         }
       }else if(path.startsWith('/api/')&&request.method==='POST'){
         const submittedOrigin=request.headers.get('origin');
