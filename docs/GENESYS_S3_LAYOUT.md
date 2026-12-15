@@ -53,19 +53,42 @@ Additional folders under the source root are mirrored as provided.
 
 ## S3 object type check
 
-The screenshot supplied with this path appears to show two JSON objects.
-The current Amazon Transcribe batch pipeline requires a real audio object
-such as `.wav`, `.mp3`, `.m4a`, `.ogg`, or `.flac`. It does not turn
-arbitrary Genesys JSON exports into audio.
+The confirmed Genesys export contains **`.opus` audio recordings** and a
+companion metadata file such as `<recording-id>.opus_metadata.json` (or
+`opus_metadata.json` for a batch).
 
-The scanner counts supported audio files and unsupported JSON/other files.
-If only JSON is detected in a scan segment, Operations & Health displays an
-attention notice and a diagnostic event `S3_NO_SUPPORTED_AUDIO`.
+The scanner recognizes `.opus` as audio and treats `*_metadata.json` as
+metadata, not an additional recording. It tries exact recording-matched sidecars
+first. A shared `opus_metadata.json` is used only when `recordingId` or
+`filePath` identifies the same audio recording. It never copies another
+recording's agent or queue information into the current recording.
 
-Do not enable high-volume scanning until the expected object type and approved
-Transcribe input media are confirmed. If these JSON files are transcript or
-recording metadata, a sample schema is needed before implementing a
-schema-correct JSON ingestion adapter.
+Metadata fields follow the documented Genesys export schema when present:
+`conversationId`, `recordingId`, `organizationId`, `startTime`,
+`endTime`, `durationMs`, `initialDirection`, `userIds`, `queueIds`,
+`wrapupCodes` and `languageIds`. User IDs are never incorrectly reported as
+human-readable agent names. The actual exported metadata should be checked
+against a sample before relying on individual optional fields.
+
+**Opus compatibility:** Amazon Transcribe Batch supports Opus audio inside
+an Ogg container, with `MediaFormat=ogg`; it has no `opus` media-format
+value. The service reads a small range of the recording to verify `OggS`
+and `OpusHead`, then copies the existing compressed bytes to a temporary
+`.ogg` object under that conversation's output run. It sends the temporary
+copy to Transcribe and removes it afterward. No audio transcoding, decoding
+or replacement of the original Genesys recording is performed.
+
+If a `.opus` file is raw Opus, additionally encrypted, or otherwise not
+Ogg Opus, it fails explicitly with `OPUS_CONTAINER_UNSUPPORTED`.
+Such files need an approved decryption/conversion path, not a renamed extension.
+The temporary S3 copy requires `s3:GetObject` on the source and `s3:PutObject`
+plus `s3:DeleteObject` on the output prefix, in addition to Transcribe/KMS
+permissions. Ensure output bucket lifecycle policies expire staging copies if
+a crash prevents cleanup.
+
+The scanner counts supported Opus audio and ignores companion JSON objects.
+If a scan segment truly contains only non-audio objects, Operations & Health
+still displays `S3_NO_SUPPORTED_AUDIO` rather than a false success.
 
 ## Access and activation
 
