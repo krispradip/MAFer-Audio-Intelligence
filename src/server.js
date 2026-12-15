@@ -151,7 +151,7 @@ export function createAppServer(rawEnv=process.env,dependencies={}){
           typeof scannerError==='object'?scannerError.at||'':''].join('|')
       : '';
     if(failureKey&&failureKey!==previousScannerFailureKey){
-      diagnostics.record({component:'scanner',code:'S3_SCANNER_FAILED',level:'error'});
+      diagnostics.record({component:'scanner',code:scannerError?.code||'S3_SCANNER_FAILED',level:'error'});
       previousScannerFailureKey=failureKey;
     }
     if(!failureKey)previousScannerFailureKey='';
