@@ -35,12 +35,16 @@ The approved example input source is the Genesys Cloud tenant root
 The output master prefix is `s3://external-genesys-cloud-2/audiotranscription outputs/`.
 The scanner walks nested year/month/day/hour/conversation_id folders and mirrors
 the full source hierarchy under the output master. S3 listings are paginated
-across scans. Unsupported JSON/other objects appear as a warning in Operations
-& Health rather than being treated as audio.
+across scans. Native `.opus` recordings are recognized and paired with their
+`*.opus_metadata.json` companions. Amazon Transcribe receives an Ogg-compatible
+temporary copy when the original Opus media has an Ogg container; the original
+Genesys file is never modified. Unsupported JSON/other objects are not counted
+as audio. If the file is raw/encrypted Opus rather than Ogg Opus, it is flagged
+for conversion/decryption before transcription.
 
-See [Genesys S3 layout and access requirements](docs/GENESYS_S3_LAYOUT.md).
-The supplied screenshot appears to contain JSON files, which cannot be
-transcribed as audio without a source-specific ingestion adapter.
+See [Genesys S3 layout and access requirements](docs/GENESYS_S3_LAYOUT.md)
+for exact media/container validation, metadata matching, and required S3
+copy/delete permissions.
 
 ## Optional S3 storage and local testing
 
