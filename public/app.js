@@ -146,15 +146,39 @@ async function api(endpoint, options={}){
   return data;
 }
 async function health(){
-  try{const r=await fetch('/api/health',{cache:'no-store'});const d=await r.json();
-    if(!r.ok||!d.ok)throw new Error('Not ready');
-    $('engineStatus').textContent=!d.rateLimitConfigured?'Processing guard not configured':!d.engineConfigured?'Application online · integrations need configuration':'Processing API configured';
-    $('sttModel').textContent=d.transcriptionModel||'Unknown';$('llmModel').textContent=d.analysisModel||'Unknown';
-    $('protectionStatus').textContent=d.engineConfigured&&d.rateLimitConfigured?'Runtime configured; connectivity not yet verified':!d.engineConfigured?'Corporate processing credentials or provider settings missing':'API processing guard unavailable';
-    $('engineStatus').style.color=d.engineConfigured&&d.rateLimitConfigured?'#16886e':'#ba5964';
-  }catch{ $('engineStatus').textContent='Backend unavailable';$('engineStatus').style.color='#ba5964';$('sttModel').textContent='Unavailable';$('llmModel').textContent='Unavailable';$('protectionStatus').textContent='Backend unavailable';}
+  try{
+    const r=await fetch('/api/diagnostics',{cache:'no-store'});
+    const d=await r.json();
+    if(!r.ok||!d.ok)throw new Error('Diagnostics endpoint unavailable');
+    const i=d.integrations||{},config=d.storage||{},ops=d.operations||{};
+    const configured=i.transcriptionConfigured&&i.intelligenceConfigured;
+    $('engineStatus').textContent=configured?'Application online · providers configured':'Application online · setup incomplete';
+    $('engineStatus').style.color='#16886e';
+    $('sttModel').textContent='Amazon Transcribe';
+    $('llmModel').textContent=d.model||'Unknown';
+    $('protectionStatus').textContent='API online; cloud connectivity not yet verified';
+    $('opsAppStatus').textContent='Online';
+    $('opsStoreStatus').textContent=config.state==='configured'?'Shared settings loaded':
+      config.state==='empty'?'Ready for first setup':
+      config.state==='not_configured'?'SSM not provisioned':
+      'Configuration store unavailable';
+    $('opsS3Status').textContent=i.s3Configured?'Input/output paths configured':'Not configured (optional)';
+    $('opsIamStatus').textContent=i.awsIamConfigured?'IRSA / EKS role configured':'IAM role not available';
+    $('opsTranscriptionStatus').textContent=i.transcriptionConfigured?'Configured; not tested':'Requires S3 and IAM';
+    $('opsApimStatus').textContent=i.intelligenceConfigured?'Configured; not tested':'APIM key / endpoint unavailable';
+    $('queueStatus').dataset.backendStatus=ops.status||'unknown';
+  }catch(error){
+    $('engineStatus').textContent='Backend diagnostics unavailable';
+    $('engineStatus').style.color='#ba5964';
+    $('protectionStatus').textContent='Cannot retrieve API diagnostics';
+    for(const id of ['opsAppStatus','opsStoreStatus','opsS3Status','opsIamStatus',
+      'opsTranscriptionStatus','opsApimStatus'])$(id).textContent='Unavailable';
+  }
 }
-$('refreshHealth').addEventListener('click',health);
+$('refreshHealth').addEventListener('click',async()=>{
+  await Promise.all([health(),refreshCorporateOperations()]);
+  await loadCorporateRuntime();
+});
 
 async function processRecording({automatic=false}={}){
   if(!file||busy)return {state:'busy'};
@@ -177,9 +201,6 @@ async function processRecording({automatic=false}={}){
     const lang=$('language').value;
     if(lang!=='auto')body.append('language',lang);
     // Per-browser S3 locations control only this manual request; no global pod mutation.
-    const storage=storedS3Locations();
-    if(storage.inputUri)body.append('s3InputUri',storage.inputUri);
-    if(storage.outputUri)body.append('s3OutputUri',storage.outputUri);
     const res=await api('transcribe',{body});
     if(!Array.isArray(res.segments)||!res.segments.length||!Array.isArray(res.speakerIds)||!res.speakerIds.length)
       throw Error('Speech provider returned no speaker-labelled timestamped transcript.');
@@ -358,30 +379,38 @@ $('downloadText').addEventListener('click',()=>{try{const pkg=exportPackage(),li
 
 // Folder automation is intentionally limited to an open desktop browser.
 // EKS S3 queues and unattended HDD watching require their own approved runners.
+// Browser state stores ONLY local folder/download preferences. S3 paths live centrally.
 const SETTINGS_KEY='mafer-poc-storage-settings-v1';
-let approvedS3Policy={inputAvailable:false,outputAvailable:false};
+let currentCentralStorage={inputUri:'',outputUri:'',scanEnabled:false,state:'not_configured'};
 function storedStorageSettings(){
   try{
     const value=JSON.parse(localStorage.getItem(SETTINGS_KEY)||'{}');
     return value&&typeof value==='object'&&!Array.isArray(value)?value:{};
   }catch{return {};}
 }
-function storedS3Locations(){
-  const settings=storedStorageSettings();
-  return {inputUri:settings.inputUri||'',outputUri:settings.outputUri||''};
-}
 function uiS3Locations(){
-  return {inputUri:$('runtimeInputLocation').value.trim(),outputUri:$('runtimeOutputLocation').value.trim()};
+  return {inputUri:$('runtimeInputLocation').value.trim(),
+    outputUri:$('runtimeOutputLocation').value.trim(),
+    scanEnabled:$('s3ScanEnabled').checked};
 }
 function checkS3Uri(value){
   if(value&&!/^s3:\/\/[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\/[^?#%\\\s]+$/.test(value))
-    throw Error('Enter a valid S3 folder, e.g. s3://approved-bucket/01_Incoming/. No AWS keys are required.');
+    throw Error('Enter an approved S3 folder such as s3://bucket/01_Incoming/.');
 }
-function refreshS3OutputOption(){
-  const option=$('configOutputType').querySelector('option[value="s3"]');
-  if(option)option.disabled=!(approvedS3Policy.outputAvailable&&storedS3Locations().outputUri);
-  if($('configOutputType').value==='s3'&&option?.disabled)
+function refreshS3ModeOptions(){
+  const inputOption=$('configInputType').querySelector('option[value="s3"]');
+  const outputOption=$('configOutputType').querySelector('option[value="s3"]');
+  if(inputOption)inputOption.disabled=!currentCentralStorage.scanEnabled;
+  if(outputOption)outputOption.disabled=!currentCentralStorage.outputUri;
+  if(inputOption?.disabled&&$('configInputType').value==='s3')
+    $('configInputType').value='manual';
+  if(outputOption?.disabled&&$('configOutputType').value==='s3')
     $('configOutputType').value='download';
+}
+function configAdminHeaders(){
+  const token=$('s3AdminToken').value.trim();
+  if(!token)throw Error('Enter your administrator configuration token. It is not saved in this browser.');
+  return {'authorization':'Bearer '+token,'content-type':'application/json'};
 }
 
 const AUTO_LEDGER_KEY='mafer-local-processed-v1';
@@ -476,8 +505,7 @@ async function persistConfiguredOutput(){
     return {description:'Complete. Combined JSON download requested; results are available in Interaction Intelligence.'};
   }
   if($('configOutputType').value==='s3'){
-    const published=await api('publish',{headers:{'content-type':'application/json'},
-      body:JSON.stringify({package:exportPackage(),storage:storedS3Locations()})});
+    const published=await api('publish',{headers:{'content-type':'application/json'},body:JSON.stringify(exportPackage())});
     return {description:'Published interaction package to corporate S3: '+published.path};
   }
   throw Error('The selected output adapter is not connected.');
@@ -572,75 +600,93 @@ async function loadCorporateRuntime(){
     const data=await response.json();
     if(!response.ok||!data.ok)throw Error('Runtime settings unavailable');
     const settings=data.config||{};
-    const chosen=storedS3Locations();
-    $('runtimeInputLocation').value=chosen.inputUri||
-      (settings.input?.bucket?'s3://'+settings.input.bucket+'/'+(settings.input.prefix||''):'');
-    $('runtimeOutputLocation').value=chosen.outputUri||
-      (settings.output?.bucket?'s3://'+settings.output.bucket+'/'+(settings.output.prefix||''):'');
+    const storage=settings.storage||{};
+    currentCentralStorage={inputUri:storage.inputUri||'',outputUri:storage.outputUri||'',
+      scanEnabled:storage.scanEnabled===true,state:storage.state||'not_configured'};
+    $('runtimeInputLocation').value=currentCentralStorage.inputUri;
+    $('runtimeOutputLocation').value=currentCentralStorage.outputUri;
+    $('s3ScanEnabled').checked=currentCentralStorage.scanEnabled;
     $('runtimeSpeechProvider').value=settings.transcriptionProvider||'Not configured';
-    $('runtimeAnalysisProvider').value=(settings.analysisProvider||'Not configured')+' · '+(settings.analysisModel||'No model');
-    const inputReady=Boolean(settings.input?.bucket);
-    const outputReady=Boolean(settings.output?.bucket);
-    approvedS3Policy=settings.storagePolicy||{inputAvailable:inputReady,outputAvailable:outputReady};
-    // The local folder / download choice belongs to the browser, not to EKS.
-    // Never overwrite it simply because a corporate runtime configuration exists.
-    const s3InputOption=$('configInputType').querySelector('option[value="s3"]');
-    const s3OutputOption=$('configOutputType').querySelector('option[value="s3"]');
-    if(s3InputOption)s3InputOption.disabled=!(inputReady&&settings.scanEnabled);
-    refreshS3OutputOption();
-    if($('configInputType').value==='s3'&&!(inputReady&&settings.scanEnabled))
-      $('configInputType').value='manual';
-    // The output select remains optional; S3 is not required to download locally.
-    $('corporateConfigStatus').textContent=
-      approvedS3Policy.inputAvailable&&approvedS3Policy.outputAvailable
-        ? (settings.scanEnabled?'Approved S3 settings available; EKS scanner enabled.':'S3 paths can be saved and tested. EKS scanner is disabled.')
-        : 'S3 access not yet approved. Save paths for later, or continue with local folders/downloads. Amazon Transcribe batch needs S3.';
+    $('runtimeAnalysisProvider').value=(settings.analysisProvider||'Not configured')+
+      ' · '+(settings.analysisModel||'No model');
+    refreshS3ModeOptions();
+    $('corporateConfigStatus').textContent=storage.state==='configured'
+      ? 'Shared S3 configuration loaded from AWS Parameter Store.'
+      : storage.state==='empty'
+        ? 'Central store available. No S3 paths saved yet; the application is online.'
+        : 'Central settings not available ('+(storage.state||'not configured')+
+          '). DevOps must enable the Parameter Store binding and administrator access.';
+    $('saveS3Paths').disabled=!storage.canSave;
+    $('corporateHealthCheck').disabled=!storage.canSave;
   }catch(e){
-    $('corporateConfigStatus').textContent='Could not read EKS configuration: '+e.message;
+    $('corporateConfigStatus').textContent='Could not retrieve centralized settings: '+e.message;
+    $('saveS3Paths').disabled=true;
+    $('corporateHealthCheck').disabled=true;
   }
 }
-$('saveS3Paths').addEventListener('click',()=>{
+$('saveS3Paths').addEventListener('click',async()=>{
+  const status=$('corporateConfigStatus');
   try{
-    const paths=uiS3Locations();
-    checkS3Uri(paths.inputUri);checkS3Uri(paths.outputUri);
-    localStorage.setItem(SETTINGS_KEY,JSON.stringify({...storedStorageSettings(),...paths}));
-    refreshS3OutputOption();
-    $('corporateConfigStatus').textContent='S3 paths saved in this browser. Use Test S3 Connection to check approved IAM access. Background EKS scanning is unchanged.';
-  }catch(e){$('corporateConfigStatus').textContent='Cannot save paths: '+e.message;}
+    const settings=uiS3Locations();
+    checkS3Uri(settings.inputUri);checkS3Uri(settings.outputUri);
+    status.textContent='Saving shared configuration to AWS Parameter Store…';
+    const result=await api('storage/settings',{
+      headers:configAdminHeaders(),body:JSON.stringify(settings)});
+    currentCentralStorage={...result.storage};
+    await Promise.all([loadCorporateRuntime(),health(),refreshCorporateOperations()]);
+    status.textContent='Saved centrally. All application instances will use the updated settings.';
+  }catch(e){status.textContent='Central save failed: '+e.message;}
 });
 $('corporateHealthCheck').addEventListener('click',async()=>{
-  $('corporateConfigStatus').textContent='Checking approved S3 locations using EKS IAM role…';
+  const status=$('corporateConfigStatus');
   try{
-    const paths=uiS3Locations();
-    checkS3Uri(paths.inputUri);checkS3Uri(paths.outputUri);
-    if(!paths.inputUri&&!paths.outputUri)throw Error('Enter at least one S3 path first.');
-    const data=await api('storage/test',{headers:{'content-type':'application/json'},body:JSON.stringify(paths)});
-    $('corporateConfigStatus').textContent='S3 list access verified for '+data.paths.map(p=>p.type).join(' and ')+'. This does not test write access or a Transcribe job.';
-  }catch(e){$('corporateConfigStatus').textContent='S3 connection not ready: '+e.message;}
+    const selected=uiS3Locations();
+    checkS3Uri(selected.inputUri);checkS3Uri(selected.outputUri);
+    if(!selected.inputUri&&!selected.outputUri)throw Error('Enter an S3 path to test first.');
+    status.textContent='Testing selected S3 paths via EKS IAM role…';
+    const result=await api('storage/test',{headers:configAdminHeaders(),
+      body:JSON.stringify({inputUri:selected.inputUri,outputUri:selected.outputUri})});
+    status.textContent='S3 list access verified: '+result.paths.map(p=>p.type).join(' & ')+
+      '. Write and Amazon Transcribe permissions are not tested.';
+  }catch(e){status.textContent='S3 test unavailable: '+e.message;}
 });
+
 async function refreshCorporateOperations(){
-  if($('configInputType').value==='local')return;
   try{
-    const r=await fetch('/api/operations',{cache:'no-store'});
+    const r=await fetch('/api/diagnostics',{cache:'no-store'});
     const data=await r.json();
-    if(!r.ok||!data.ok)return;
+    if(!r.ok||!data.ok)throw Error('Operations API unavailable');
     const ops=data.operations||{};
-    $('queueCount').textContent=String(ops.queued??0);
-    $('queueCompleted').textContent=String(ops.completed??0);
-    $('queueFailed').textContent=String((ops.failed??0)+(ops.needsReview??0));
-    const msg=ops.current?ops.current.stage+': '+ops.current.sourceKey:
-      'EKS S3 processor: '+(ops.status||'unknown')+
-        (ops.needsReview?' · '+ops.needsReview+' needs speaker review':'');
-    $('queueStatus').textContent=msg;
-    const list=$('queueItems');list.replaceChildren();
-    for(const row of (ops.recent||[]).slice(0,12)){
-      const el=document.createElement('div');el.className='queue-item';
-      const name=document.createElement('span');name.textContent=row.key||'Recording';
-      const state=document.createElement('small');state.textContent=row.status||'';
-      el.append(name,state);list.append(el);
+    // Don't overwrite browser-local queue counters while local folder mode is active.
+    if($('configInputType').value!=='local'){
+      $('queueCount').textContent=String(ops.queued??0);
+      $('queueCompleted').textContent=String(ops.completed??0);
+      $('queueFailed').textContent=String((ops.failed??0)+(ops.needsReview??0));
+      $('queueStatus').textContent=ops.current
+        ? 'EKS S3 '+ops.current.stage+': '+ops.current.sourceKey
+        : ops.status==='disabled'?'Automatic S3 scanner disabled; manual/local mode available.'
+        : ops.status==='not_configured'?'S3 scanner needs a saved input/output path and AWS IAM.'
+        : 'EKS S3 scanner: '+(ops.status||'unknown');
+      const list=$('queueItems');list.replaceChildren();
+      for(const row of (ops.recent||[]).slice(0,12)){
+        const el=document.createElement('div');el.className='queue-item';
+        const name=document.createElement('span');name.textContent=row.key||'Recording';
+        const status=document.createElement('small');status.textContent=row.status||'';
+        el.append(name,status);list.append(el);
+      }
     }
-  }catch{
-    $('queueStatus').textContent='Cannot read EKS processing status. Check the service connection.';
+    // Keep status indicators independent of queue mode.
+    const i=data.integrations||{};
+    $('opsS3Status').textContent=i.s3Configured?'Input/output paths configured':'Not configured (optional)';
+    $('opsIamStatus').textContent=i.awsIamConfigured?'IRSA / EKS role configured':'IAM role not available';
+    $('opsTranscriptionStatus').textContent=i.transcriptionConfigured?'Configured; not tested':'Requires S3 and IAM';
+    $('opsApimStatus').textContent=i.intelligenceConfigured?'Configured; not tested':'APIM key / endpoint unavailable';
+    $('opsStoreStatus').textContent=data.storage?.state==='configured'?'Shared settings loaded':
+      data.storage?.state==='empty'?'Ready for first setup':'Store '+(data.storage?.state||'unavailable');
+    $('opsAppStatus').textContent='Online';
+  }catch(error){
+    $('queueStatus').textContent='Could not read live Operations status: '+error.message;
+    $('opsAppStatus').textContent='Diagnostics unavailable';
   }
 }
 
