@@ -1,7 +1,6 @@
 import {SPEAKER_ROLE_PROMPT,normalizeSpeakerRoles} from './speaker-roles.mjs';
 import {amazonTranscribeUpload} from './src/aws-transcribe.js';
 import {awsRoleStatus} from './src/aws-role.js';
-import {resolveManualStorage} from './src/storage-config.js';
 import {enterpriseChatJSON} from './src/enterprise-ai.js';
 /** MAFer Audio Intelligence live MVP. No synthetic responses or persistent customer data. */
 export const MAX_AUDIO_BYTES = 24 * 1024 * 1024;
@@ -128,13 +127,11 @@ async function transcribe(request,env){
     !['video/mp4','application/octet-stream'].includes(audio.type)))
     return fail(415,'UNSUPPORTED_AUDIO','Unsupported audio format.');
   const requestedLang=text(incoming.get('language'),12);
-  const selected=resolveManualStorage(env,{
-    inputUri:incoming.get('s3InputUri')||'',
-    outputUri:incoming.get('s3OutputUri')||''
-  });
-  if(!configured(selected,'transcribe'))
-    return fail(503,'NOT_CONFIGURED','Amazon Transcribe batch requires an approved S3 input/output location and EKS IAM identity. The application and local downloads remain available.');
-  const result=await amazonTranscribeUpload(audio,requestedLang,selected);
+  // Storage locations are centrally managed by the EKS backend; never accept
+  // per-browser overrides on individual transcription requests.
+  if(!configured(env,'transcribe'))
+    return fail(503,'NOT_CONFIGURED','Amazon Transcribe batch requires centrally configured S3 staging and EKS IAM. The application UI remains available.');
+  const result=await amazonTranscribeUpload(audio,requestedLang,env);
   let segments;
   try{segments=cleanSegments(result.segments);}
   catch(e){e.stage=e.stage||'timestamp-validation';throw e;}
