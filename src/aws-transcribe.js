@@ -95,11 +95,11 @@ async function compatibleBatchMedia(s3,{inputBucket,inputKey,outputBucket,output
   return {bucket:outputBucket,key:stagingKey,mediaFormat:'ogg',stagingKey};
 }
 
-export async function amazonTranscribeS3({inputBucket,inputKey,requestedLanguage='',env,outputBucket=null,outputKeyPrefix=null}){
+export async function amazonTranscribeS3({inputBucket,inputKey,requestedLanguage='',env,outputBucket=null,outputKeyPrefix=null,clients=null}){
   const destination=outputBucket||env.S3_OUTPUT_BUCKET;
   if(!inputBucket||!inputKey||!destination)
     throw Object.assign(new Error('S3 input/output bucket configuration is missing.'),{code:'AWS_NOT_CONFIGURED'});
-  const {s3,transcribe,region}=makeClients(env);
+  const {s3,transcribe,region}=clients||makeClients(env);
   const id=randomUUID().replace(/-/g,'');
   const jobName='mafer-'+id;
   const resultKey=objectKey(outputKeyPrefix||env.S3_OUTPUT_PREFIX||'03_Completed/','_transcribe_jobs/'+jobName+'.json');
