@@ -19,7 +19,7 @@ This is the **corporate Node.js/EKS source code**, adapted from the personal aud
 ## Corporate deployment steps
 
 1. Download this branch and upload its **extracted folder structure** into a dedicated corporate GitHub application/repository, separate from MAFerLens.
-2. Replace placeholders in deploy/eks.example.yaml using your actual corporate namespace, registry, internal hostname, approved AWS region, bucket names and APIM endpoint. This is a template, not a directly deployable manifest.
+2. Corporate deployment uses the existing `charts/grid2-dev/grid/genesys-transcription-service/values-grid2-dev.yaml` chart, not the illustrative `deploy/eks.example.yaml`. Add `STORAGE_SSM_PARAMETER_NAME` and the Vault-backed `CONFIG_ADMIN_TOKEN` (see [central storage setup](docs/CENTRAL_S3_CONFIGURATION.md)); no S3 bucket is needed to start.
 3. Configure an independent EKS ServiceAccount with an approved **Pod Identity or IRSA** role; never place static AWS access keys in source, environment templates or the UI. See [DevOps AWS role setup](docs/AWS_IAM_SETUP.md). The app explicitly selects IAM role credentials and fails closed without identity or when static keys are present.
 4. Authorize least-privilege S3 List/Get/Put/Head for approved input/output prefixes, Delete for temporary staging audio, Amazon Transcribe Start/Get, and KMS access when applicable. Verify the Transcribe service can read input and write its output to S3.
 5. Inject ENTERPRISE_AI_API_KEY through Vault or an approved Kubernetes secret integration. ENTERPRISE_AI_ENDPOINT remains a non-secret runtime setting.
@@ -32,11 +32,11 @@ The app adopts MAFerLens's deployment convention but must use its **own** ingres
 
 S3 must **not** be a prerequisite for the UI or API to start. Leave `S3_PROCESS_ENABLED=false` and `S3_INPUT_BUCKET` / `S3_OUTPUT_BUCKET` empty until DevOps supplies approved buckets. `/readyz` stays HTTP 200, while its `transcriptionConfigured` and `s3Configured` fields remain false. `/api/connections/health` still reports missing S3 or unavailable IAM access: that endpoint tests the optional S3 integration, not process readiness.
 
-The Configuration page offers manual uploads, browser-selected local input/output folders and JSON downloads. It also lets a user enter, save and test **non-secret S3 URIs** (`s3://approved-bucket/prefix/`) for manual requests. These settings are **browser-local**, not shared runtime config: their paths are validated against the approved EKS IAM bucket and prefix policy for every request. S3 background scanner settings remain Helm-managed. Browser folder scanning operates only while the desktop page is open. The local/download selection is not overwritten by S3 configuration.
+The Configuration page offers manual uploads, browser-selected local input/output folders and JSON downloads. S3 input/output paths and the unattended-scanning toggle are **saved centrally in AWS SSM Parameter Store**, using the existing EKS IAM role. Every instance and user reads the same saved values; backend processing never accepts browser-provided S3 overrides. Saving and testing configuration require a separate Vault-backed administrator token until corporate SSO/RBAC is integrated. Browser folder scanning still runs only while the desktop page is open; local-folder preferences remain browser-local.
 
 **Important:** Amazon Transcribe **batch** still requires a valid S3 source. With no S3, the app/UI can run, existing transcript-based AI analysis APIs can run when APIM is available, and local output settings can be selected, but uploading audio to the batch transcription endpoint returns a truthful configuration error. Fully S3-free audio transcription would require a distinct Amazon Transcribe Streaming adapter and compatible audio formats; it is not implemented in this branch. Do not claim end-to-end audio processing is tested until the chosen route succeeds.
 
-If `S3_PROCESS_ENABLED=true` but its settings are absent, the scanner is reported as `not_configured` rather than crashing the application. Keep the corporate IAM role and Vault APIM credentials protected and configure authentication on the ingress before customer-data testing.
+Central SSM settings control whether the background scanner is enabled; leave `S3_PROCESS_ENABLED=false` in Helm as the default. Missing S3 paths never crash the application. See [Central S3 Configuration](docs/CENTRAL_S3_CONFIGURATION.md) for IAM and Vault permissions. Keep the corporate IAM role and approved shared MAFerLens APIM credential protected and enforce ingress authentication before customer-data testing.
 
 ## Environment configuration
 
@@ -55,14 +55,16 @@ Core variables are represented in deploy/eks.example.yaml:
 - S3_OUTPUT_BUCKET / S3_OUTPUT_PREFIX (default optional EKS paths)
 - S3_ALLOWED_INPUT_BUCKETS / S3_ALLOWED_OUTPUT_BUCKETS (comma-separated DevOps-approved bucket scopes for UI-entered paths; defaults to S3_INPUT_BUCKET/S3_OUTPUT_BUCKET when set)
 - S3_ALLOWED_INPUT_PREFIXES / S3_ALLOWED_OUTPUT_PREFIXES (optional comma-separated allowed prefix roots; otherwise the default input/output prefix applies)
-- S3_PROCESS_ENABLED = true
+- S3_PROCESS_ENABLED = false (safe Helm fallback; central setting controls scanning)
+- STORAGE_SSM_PARAMETER_NAME = /maf/grid2-dev/genesys-transcription-service/storage
+- CONFIG_ADMIN_TOKEN = Vault-backed administrator config-write token; never a literal secret in YAML
 - S3_SCAN_INTERVAL_SECONDS = 90
 - S3_MAX_BATCH = 3
 - TRANSCRIBE_LANGUAGE_MODE = auto or multi (confirm country/language combinations)
 - MAX_SPEAKERS = 5
 - S3_KMS_KEY_ID = optional corporate KMS key
 
-The configuration page **displays effective S3 and provider settings read-only** and checks real S3 list-access. Securely editing runtime values from that page is not implemented yet: updating approved ConfigMap/secret references and rolling out pods changes the service **without changing Docker source**. All credentials remain server side.
+The Configuration page **edits centrally persisted non-secret S3 paths and automatic-scan settings**. The backend authenticates administrator writes, persists values in SSM, and refreshes EKS scanner configuration without a Docker rebuild. Operations & Health reads the same effective configuration and reports missing dependencies separately. AWS IAM and enterprise APIM credentials remain server-side.
 
 ## Build and validation
 
@@ -81,9 +83,12 @@ The corporate image copies worker.mjs as an internal API module only. It does no
 - GET /readyz — application-process readiness (HTTP 200 even if optional S3/IAM/APIM settings are absent); JSON reports each integration's configuration separately. This is **not** live vendor-connection verification
 - GET /api/health — configured provider names and model IDs
 - GET /api/config — effective S3/provider settings, no secrets
-- GET /api/operations — S3 scanner status and recent jobs (per-pod, non-persistent counters)
+- GET /api/operations — S3 scanner status, centrally saved storage state and provider configuration (scanner counters are per-pod)
 - GET /api/connections/health — IAM-authenticated S3 list-access check, with safe auth mode; **not** a live Transcribe/APIM test
-- POST /api/storage/test — validate browser-selected S3 input/output paths and test role-authorized S3 list access (no write or Transcribe job)
+- GET /api/diagnostics — combined health of app, storage store, IAM, Transcribe, APIM and S3 scanner
+- GET /api/storage/settings — globally saved storage settings
+- POST /api/storage/settings — authorized save to AWS SSM Parameter Store
+- POST /api/storage/test — admin-authorized S3 IAM list-access check (no write or Transcribe job)
 - POST /api/transcribe — upload audio; Amazon Transcribe batch
 - POST /api/identify-speakers — evidence-linked, unverified candidate roles
 - POST /api/analyze — transcript-grounded universal interaction intelligence
