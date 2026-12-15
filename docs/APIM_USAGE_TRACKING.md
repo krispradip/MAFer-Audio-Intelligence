@@ -3,7 +3,7 @@
 ## Shared MAFerLens APIM credential
 
 Audio Intelligence uses the existing enterprise APIM Chat Completions endpoint and the same approved APIM secret as MAFerLens.
-Configure the existing `ENTERPRISE_AI_ENDPOINT` and `ENTERPRISE_AI_API_KEY` through the corporate Helm/Vault integration. Access to the MAFerLens-managed secret must be approved and granted for this workload; **do not paste a key into GitHub, YAML or browser code**.
+The previously supplied QA.MAFer.AI corporate Helm configuration uses Vault reference `vault:secret/data/grid2-dev/qamaferai/config#GEMINI_API_KEY` for its APIM credential. Genesys Audio Intelligence reuses this exact existing field by mapping it to its own runtime environment variable `ENTERPRISE_AI_API_KEY`. The value is never stored in GitHub. DevOps approved reuse of the credential; the Genesys workload Vault role must have read access to that existing path. The live Vault contents are not accessible through this source repository.
 
 This is entirely separate from Amazon Transcribe, which authenticates with AWS IAM IRSA.
 
