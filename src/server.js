@@ -122,7 +122,7 @@ export function createAppServer(rawEnv=process.env,dependencies={}){
     const sig=[effective.S3_INPUT_BUCKET,effective.S3_INPUT_PREFIX,
       effective.S3_OUTPUT_BUCKET,effective.S3_OUTPUT_PREFIX,effective.S3_PROCESS_ENABLED].join('|');
     if(sig!==scanSignature){
-      stop();
+      processor.stop();
       processor=createS3Processor(effective,{...applicationEnv,...effective});
       scanSignature=sig;
       if(server.listening)processor.start();
@@ -303,7 +303,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
     start();
   });
   const shutdown=()=>{
-    processor.stop();
+    stop();
     server.close();
     setTimeout(()=>server.closeAllConnections(),25000).unref();
   };
