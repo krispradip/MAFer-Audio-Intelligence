@@ -26,13 +26,13 @@ This is the **corporate Node.js/EKS source code**, adapted from the personal aud
 6. Provision the standard corporate internal-only ingress with TLS, authentication, networking and approved outbound paths. Set PUBLIC_ORIGIN to the full corporate HTTPS origin. **No SSO or RBAC middleware has been implemented in this application.**
 7. Test in EKS dev with approved synthetic/anonymized audio. The corporate pipeline should generate and commit a reviewed package-lock.json and then use npm ci for reproducible builds.
 
-The app adopts MAFerLens's deployment convention but must use its **own** ingress hostname, service account, storage, and release lifecycle. Do not copy MAFerLens's existing application secrets or database.
+The app adopts MAFerLens's deployment convention but must use its **own** ingress hostname, service account, storage, and release lifecycle. The existing MAFerLens APIM secret may be reused only under the explicit DevOps approval already granted; AWS Transcribe remains on IRSA.
 
 ## Optional S3 storage and local testing
 
 S3 must **not** be a prerequisite for the UI or API to start. Leave `S3_PROCESS_ENABLED=false` and `S3_INPUT_BUCKET` / `S3_OUTPUT_BUCKET` empty until DevOps supplies approved buckets. `/readyz` stays HTTP 200, while its `transcriptionConfigured` and `s3Configured` fields remain false. `/api/connections/health` still reports missing S3 or unavailable IAM access: that endpoint tests the optional S3 integration, not process readiness.
 
-The Configuration page offers manual uploads, browser-selected local input/output folders and JSON downloads. These local paths are **browser-side**, supported in appropriate desktop browsers and approved access contexts; results are not persistent server-side records. Folder scanning operates only while the browser page is open. The UI preserves the chosen local/download setting rather than automatically selecting unavailable S3.
+The Configuration page offers manual uploads, browser-selected local input/output folders and JSON downloads. It also lets a user enter, save and test **non-secret S3 URIs** (`s3://approved-bucket/prefix/`) for manual requests. These settings are **browser-local**, not shared runtime config: their paths are validated against the approved EKS IAM bucket and prefix policy for every request. S3 background scanner settings remain Helm-managed. Browser folder scanning operates only while the desktop page is open. The local/download selection is not overwritten by S3 configuration.
 
 **Important:** Amazon Transcribe **batch** still requires a valid S3 source. With no S3, the app/UI can run, existing transcript-based AI analysis APIs can run when APIM is available, and local output settings can be selected, but uploading audio to the batch transcription endpoint returns a truthful configuration error. Fully S3-free audio transcription would require a distinct Amazon Transcribe Streaming adapter and compatible audio formats; it is not implemented in this branch. Do not claim end-to-end audio processing is tested until the chosen route succeeds.
 
@@ -51,8 +51,10 @@ Core variables are represented in deploy/eks.example.yaml:
 - ANALYSIS_MODEL = approved deployment, e.g. gpt-4o
 - ENTERPRISE_AI_ENDPOINT = approved APIM HTTPS Chat Completions URL
 - ENTERPRISE_AI_API_KEY = secret injected at runtime
-- S3_INPUT_BUCKET / S3_INPUT_PREFIX
-- S3_OUTPUT_BUCKET / S3_OUTPUT_PREFIX
+- S3_INPUT_BUCKET / S3_INPUT_PREFIX (default optional EKS paths)
+- S3_OUTPUT_BUCKET / S3_OUTPUT_PREFIX (default optional EKS paths)
+- S3_ALLOWED_INPUT_BUCKETS / S3_ALLOWED_OUTPUT_BUCKETS (comma-separated DevOps-approved bucket scopes for UI-entered paths; defaults to S3_INPUT_BUCKET/S3_OUTPUT_BUCKET when set)
+- S3_ALLOWED_INPUT_PREFIXES / S3_ALLOWED_OUTPUT_PREFIXES (optional comma-separated allowed prefix roots; otherwise the default input/output prefix applies)
 - S3_PROCESS_ENABLED = true
 - S3_SCAN_INTERVAL_SECONDS = 90
 - S3_MAX_BATCH = 3
@@ -81,6 +83,7 @@ The corporate image copies worker.mjs as an internal API module only. It does no
 - GET /api/config — effective S3/provider settings, no secrets
 - GET /api/operations — S3 scanner status and recent jobs (per-pod, non-persistent counters)
 - GET /api/connections/health — IAM-authenticated S3 list-access check, with safe auth mode; **not** a live Transcribe/APIM test
+- POST /api/storage/test — validate browser-selected S3 input/output paths and test role-authorized S3 list access (no write or Transcribe job)
 - POST /api/transcribe — upload audio; Amazon Transcribe batch
 - POST /api/identify-speakers — evidence-linked, unverified candidate roles
 - POST /api/analyze — transcript-grounded universal interaction intelligence
