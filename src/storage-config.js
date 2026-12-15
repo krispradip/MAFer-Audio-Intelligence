@@ -1,8 +1,7 @@
 /**
- * Per-browser S3 path selection for manual workflows.
- * The browser only supplies locations, never AWS credentials.
- * EKS IAM permissions AND DevOps-approved bucket/prefix allowlists must authorize each operation.
- * Background scanner settings remain operator-managed Helm runtime configuration.
+ * Central S3 paths are persisted in SSM Parameter Store, not in the browser.
+ * Input/output locations never contain credentials. EKS IAM enforces AWS permissions.
+ * Optional DevOps bucket/prefix allowlists narrow what administrators can select.
  */
 const BUCKET=/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
 
@@ -68,6 +67,40 @@ export function resolveManualStorage(env,settings={}) {
 export function storagePolicySummary(env) {
   return {inputAvailable:approvedNames(env,'input').length>0,
     outputAvailable:approvedNames(env,'output').length>0,
-    configurationScope:'browser_manual_only',
-    backgroundScanner:'helm_managed'};
+    configurationScope:'central_ssm',
+    backgroundScanner:'central_ssm'};
+}
+
+export function validateCentralStorage(env,settings) {
+  const inputUri=String(settings?.inputUri||'').trim();
+  const outputUri=String(settings?.outputUri||'').trim();
+  if(settings?.scanEnabled===true&&(!inputUri||!outputUri))
+    throw new StorageConfigurationError('Both paths are required for unattended scanning.');
+  function select(kind,uri) {
+    if(!uri)return null;
+    const allow=approvedNames(env,kind);
+    return allow.length?approvedStoragePath(env,kind,uri):parseS3Uri(uri);
+  }
+  const input=select('input',inputUri),output=select('output',outputUri);
+  if(input&&output&&input.bucket===output.bucket &&
+    (input.prefix.startsWith(output.prefix)||output.prefix.startsWith(input.prefix)))
+    throw new StorageConfigurationError('S3 input and output prefixes must not overlap.');
+  return {inputUri:input?'s3://'+input.bucket+'/'+input.prefix:'',
+    outputUri:output?'s3://'+output.bucket+'/'+output.prefix:'',
+    scanEnabled:settings?.scanEnabled===true};
+}
+export function applyCentralStorage(env,config) {
+  // SSM config is authoritative once activated; a missing SSM parameter can
+  // safely initialize with empty paths and keep the application available.
+  const configStatus=config?.status||'not_configured';
+  if(configStatus==='not_configured')return {...env,S3_PROCESS_ENABLED:'false'};
+  const normalized=validateCentralStorage(env,config?.settings||{});
+  const input=normalized.inputUri?parseS3Uri(normalized.inputUri):null;
+  const output=normalized.outputUri?parseS3Uri(normalized.outputUri):null;
+  return {...env,
+    S3_INPUT_BUCKET:input?.bucket||'',
+    S3_INPUT_PREFIX:input?.prefix||env.S3_INPUT_PREFIX||'01_Incoming/',
+    S3_OUTPUT_BUCKET:output?.bucket||'',
+    S3_OUTPUT_PREFIX:output?.prefix||env.S3_OUTPUT_PREFIX||'03_Completed/',
+    S3_PROCESS_ENABLED:String(normalized.scanEnabled)};
 }
