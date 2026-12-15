@@ -3,6 +3,32 @@
  * Server-side only: NEVER expose keys or this endpoint request to the browser.
  * The existing QA engine remains provider-independent.
  */
+// Stable, low-cardinality identifier for corporate APIM token accounting.
+export const APIM_APPLICATION_TAG = "genesys-transcription-service";
+const APIM_OPERATIONS = new Set(["speaker-identification", "interaction-analysis"]);
+
+function tokenCount(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+// Log counts only. Never log prompts, transcripts, credentials or conversation IDs.
+export function tokenUsageEvent(operation, model, usage) {
+  const promptTokens = tokenCount(usage?.prompt_tokens);
+  const completionTokens = tokenCount(usage?.completion_tokens);
+  const totalTokens = tokenCount(usage?.total_tokens);
+  return {
+    event: "apim_token_usage",
+    application: APIM_APPLICATION_TAG,
+    operation,
+    model,
+    usageReported: totalTokens !== null,
+    promptTokens,
+    completionTokens,
+    totalTokens,
+    cachedPromptTokens: tokenCount(usage?.prompt_tokens_details?.cached_tokens)
+  };
+}
+
 export class EnterpriseAIError extends Error {
   constructor(message, status = 502, code = "UNCLASSIFIED", category = "UNSPECIFIED") {
     super(message);
@@ -43,7 +69,10 @@ function categorize(status, raw) {
  * Chat Completions JSON mode is supported by GPT-4o and the Azure v1 API.
  * Validate the returned object in the caller; JSON mode does not validate schema.
  */
-export async function enterpriseChatJSON({ env, model, system, user, maxTokens = 8192 }) {
+export async function enterpriseChatJSON({ env, model, system, user, maxTokens = 8192, operation = "interaction-analysis" }) {
+  if (!APIM_OPERATIONS.has(operation)) {
+    throw new EnterpriseAIError("Unrecognized APIM operation tag", 503, "CONFIG", "APPLICATION_TAG");
+  }
   if (!env.ENTERPRISE_AI_API_KEY || env.ENTERPRISE_AI_API_KEY.startsWith("vault:")) {
     throw new EnterpriseAIError(
       "Enterprise AI API key is not configured in the runtime secret store",
@@ -57,7 +86,9 @@ export async function enterpriseChatJSON({ env, model, system, user, maxTokens =
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "api-key": env.ENTERPRISE_AI_API_KEY
+        "api-key": env.ENTERPRISE_AI_API_KEY,
+        "x-maf-app-id": APIM_APPLICATION_TAG,
+        "x-maf-ai-operation": operation
       },
       signal: AbortSignal.timeout(95000),
       body: JSON.stringify({
@@ -89,6 +120,9 @@ export async function enterpriseChatJSON({ env, model, system, user, maxTokens =
   try { data = await response.json(); } catch {
     throw new EnterpriseAIError("Enterprise AI returned invalid JSON response", 502, "INVALID_RESPONSE", "RESPONSE_FORMAT");
   }
+  // Log usage even when the model response is incomplete or has unusable JSON.
+  // A successful APIM HTTP response can still incur token consumption.
+  console.info(JSON.stringify(tokenUsageEvent(operation, model, data?.usage)));
   const choice = data?.choices?.[0];
   if (choice?.finish_reason !== "stop") {
     throw new EnterpriseAIError(
