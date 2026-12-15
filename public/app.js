@@ -148,7 +148,7 @@ async function api(endpoint, options={}){
 async function health(){
   try{const r=await fetch('/api/health',{cache:'no-store'});const d=await r.json();
     if(!r.ok||!d.ok)throw new Error('Not ready');
-    $('engineStatus').textContent=!d.engineConfigured?'AI provider key not configured':!d.rateLimitConfigured?'Processing guard not configured':'Processing API configured';
+    $('engineStatus').textContent=!d.rateLimitConfigured?'Processing guard not configured':!d.engineConfigured?'Application online · integrations need configuration':'Processing API configured';
     $('sttModel').textContent=d.transcriptionModel||'Unknown';$('llmModel').textContent=d.analysisModel||'Unknown';
     $('protectionStatus').textContent=d.engineConfigured&&d.rateLimitConfigured?'Runtime configured; connectivity not yet verified':!d.engineConfigured?'Corporate processing credentials or provider settings missing':'API processing guard unavailable';
     $('engineStatus').style.color=d.engineConfigured&&d.rateLimitConfigured?'#16886e':'#ba5964';
@@ -546,10 +546,22 @@ async function loadCorporateRuntime(){
     $('runtimeOutputLocation').value='s3://'+(settings.output?.bucket||'NOT CONFIGURED')+'/'+(settings.output?.prefix||'');
     $('runtimeSpeechProvider').value=settings.transcriptionProvider||'Not configured';
     $('runtimeAnalysisProvider').value=(settings.analysisProvider||'Not configured')+' · '+(settings.analysisModel||'No model');
-    $('corporateConfigStatus').textContent=settings.scanEnabled?
-      'S3 scan worker enabled on EKS.': 'S3 scan worker disabled in this deployment.';
-    $('configInputType').value='s3';
-    $('configOutputType').value='s3';
+    const inputReady=Boolean(settings.input?.bucket);
+    const outputReady=Boolean(settings.output?.bucket);
+    // The local folder / download choice belongs to the browser, not to EKS.
+    // Never overwrite it simply because a corporate runtime configuration exists.
+    const s3InputOption=$('configInputType').querySelector('option[value="s3"]');
+    const s3OutputOption=$('configOutputType').querySelector('option[value="s3"]');
+    if(s3InputOption)s3InputOption.disabled=!(inputReady&&settings.scanEnabled);
+    if(s3OutputOption)s3OutputOption.disabled=!outputReady;
+    if($('configInputType').value==='s3'&&!(inputReady&&settings.scanEnabled))
+      $('configInputType').value='manual';
+    if($('configOutputType').value==='s3'&&!outputReady)
+      $('configOutputType').value='download';
+    $('corporateConfigStatus').textContent=
+      inputReady&&outputReady
+        ? (settings.scanEnabled?'S3 scanner active on EKS. Local testing remains optional.':'S3 configured; automatic scanning disabled. Local testing available.')
+        : 'S3 buckets not configured. You can still use manual upload, local-folder settings and JSON downloads; Amazon Transcribe batch needs S3.';
   }catch(e){
     $('corporateConfigStatus').textContent='Could not read EKS configuration: '+e.message;
   }
