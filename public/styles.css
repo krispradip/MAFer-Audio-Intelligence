@@ -148,3 +148,23 @@
  .queue-stats strong{font-size:20px}
  .queue-item{font-size:11px}
 }
+
+/* Operational status and sanitized diagnostic event history */
+.ops-overview .panel-title{align-items:center;gap:14px}
+.ops-health-badge{display:inline-flex;align-items:center;padding:7px 11px;white-space:nowrap;border-radius:999px;font-size:11px;font-weight:800;border:1px solid #c8d5e7;color:#44546c;background:#f4f7fb}
+.ops-health-ok{background:#e9f6ef;color:#216b49;border-color:#addac0}
+.ops-health-warning{background:#fff5e6;color:#925a0b;border-color:#f0d39b}
+.ops-health-error{background:#ffebed;color:#a52640;border-color:#f1b0be}
+.ops-health-neutral{background:#f4f7fb;color:#44546c}
+.ops-log-count{font-size:11px;font-weight:800;color:#526784}
+.ops-events{display:flex;flex-direction:column;gap:7px;max-height:410px;overflow:auto}
+.ops-event{display:grid;grid-template-columns:140px 95px minmax(0,1fr);gap:12px;align-items:start;border:1px solid #e2e9f3;border-radius:9px;padding:11px 12px;background:#fbfcff;color:var(--ink);font-size:12px}
+.ops-event-time{color:#677b98;font-size:11px;font-variant-numeric:tabular-nums}
+.ops-event-label{font-size:10px;font-weight:800;letter-spacing:.03em;text-transform:uppercase;color:#51627c}
+.ops-event-label[data-level="error"]{color:#ad2944}
+.ops-event-label[data-level="warning"]{color:#a46a10}
+.ops-event-label[data-level="info"]{color:#246b50}
+.ops-event-body{min-width:0;overflow-wrap:anywhere}
+.ops-event-body strong{display:block;font-size:11px}
+.ops-event-body small{display:block;margin-top:3px;color:#60718b;font-size:11px;line-height:1.5}
+@media(max-width:780px){.ops-overview .panel-title{flex-wrap:wrap}.ops-event{grid-template-columns:1fr 1fr}.ops-event-body{grid-column:1/-1}}
