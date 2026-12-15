@@ -8,7 +8,7 @@ common-app:
   fullnameOverride: genesys-transcription-service
   image:
     repository: 243060292047.dkr.ecr.eu-west-1.amazonaws.com/genesys-transcription-service
-    tag: main-genesys-transcription-service-19a65407
+    tag: main-genesys-transcription-service-f5d3cca6
     pullPolicy: IfNotPresent
   serviceAccount:
     create: true
