@@ -105,6 +105,10 @@ common-app:
       value: "5"
     - name: APP_REQUEST_LIMIT_PER_MINUTE
       value: "40"
+    # Recent non-sensitive operational events shown on Operations & Health.
+    # This is a per-pod ring buffer; JSON logs are also emitted to Kubernetes.
+    - name: DIAGNOSTIC_LOG_MAX_EVENTS
+      value: "150"
   probes:
     liveness:
       enabled: true
