@@ -94,7 +94,7 @@ function reset(full=true){
     const audio=$(id);audio.hidden=true;audio.pause();audio.removeAttribute('src');audio.load();
   }
   $('audioFile').value='';$('player').hidden=true;$('player').removeAttribute('src');$('player').load();
-  $('dropTitle').textContent='Choose an audio recording';$('dropDesc').textContent='MP3, WAV, M4A, MP4, FLAC, OGG or WebM · maximum 24 MB';
+  $('dropTitle').textContent='Choose an audio recording';$('dropDesc').textContent='MP3, WAV, M4A, FLAC, OGG, Opus or WebM · maximum 24 MB';
   $('transcribeBtn').disabled=true;$('transcriptionPanel').hidden=true;$('resultsPanel').hidden=true;$('analyzeBtn').disabled=true;$('speakerMap').replaceChildren();
   // Every new recording must clear IDs, agent identities and brand from the prior file.
   // Keeping stale metadata would cause incorrect QA handoff, even in a demo.
@@ -106,7 +106,7 @@ function reset(full=true){
 function pick(next){
   if(busy)return;
   const ext=(next?.name||'').split('.').pop().toLowerCase();
-  if(!next||!['mp3','wav','m4a','aac','flac','ogg','webm','mp4','mpeg','mpga'].includes(ext))return notice('Select a supported audio file.','error');
+  if(!next||!['mp3','wav','m4a','aac','flac','ogg','opus','webm','mp4','mpeg','mpga'].includes(ext))return notice('Select a supported audio file.','error');
   if(next.size<1||next.size>MAX)return notice('Recording must be nonempty and no larger than 24 MB.','error');
   reset(false);recordingOrigin='Manual audio upload';file=next;localUrl=URL.createObjectURL(next);$('player').src=localUrl;$('player').hidden=false;
   for(const id of ['transcriptPlayer','evidencePlayer']){$(id).src=localUrl;$(id).hidden=true;}
