@@ -28,6 +28,20 @@ This is the **corporate Node.js/EKS source code**, adapted from the personal aud
 
 The app adopts MAFerLens's deployment convention but must use its **own** ingress hostname, service account, storage, and release lifecycle. The existing MAFerLens APIM secret may be reused only under the explicit DevOps approval already granted; AWS Transcribe remains on IRSA.
 
+## Genesys Cloud S3 folder structure
+
+The approved example input source is the Genesys Cloud tenant root
+`s3://external-genesys-cloud-2/f075b438-943c-489a-8749-8a2cc477617d/`.
+The output master prefix is `s3://external-genesys-cloud-2/audiotranscription outputs/`.
+The scanner walks nested year/month/day/hour/conversation_id folders and mirrors
+the full source hierarchy under the output master. S3 listings are paginated
+across scans. Unsupported JSON/other objects appear as a warning in Operations
+& Health rather than being treated as audio.
+
+See [Genesys S3 layout and access requirements](docs/GENESYS_S3_LAYOUT.md).
+The supplied screenshot appears to contain JSON files, which cannot be
+transcribed as audio without a source-specific ingestion adapter.
+
 ## Optional S3 storage and local testing
 
 S3 must **not** be a prerequisite for the UI or API to start. Leave `S3_PROCESS_ENABLED=false` and `S3_INPUT_BUCKET` / `S3_OUTPUT_BUCKET` empty until DevOps supplies approved buckets. `/readyz` stays HTTP 200, while its `transcriptionConfigured` and `s3Configured` fields remain false. `/api/connections/health` still reports missing S3 or unavailable IAM access: that endpoint tests the optional S3 integration, not process readiness.
