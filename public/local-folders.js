@@ -1,7 +1,7 @@
 // Local-folder adapter for the personal POC.
 // User-selected directory handles are stored in IndexedDB, not credentials or recordings.
 const DB='mafer-local-folders-v1',STORE='handles';
-const AUDIO=/\.(mp3|wav|m4a|aac|flac|ogg|webm|mp4|mpeg|mpga)$/i;
+const AUDIO=/\.(mp3|wav|m4a|aac|flac|ogg|opus|webm|mp4|mpeg|mpga)$/i;
 
 export const localFoldersSupported=()=>Boolean(window.isSecureContext&&typeof window.showDirectoryPicker==='function'&&window.indexedDB);
 function openDB(){
@@ -57,13 +57,21 @@ export async function listAudioFiles(){
 export async function readMetadataSidecar(entry){
   if(!entry?.parentHandle||!entry.name)return null;
   const base=entry.name.replace(/\.[^.]+$/,'');
-  for(const name of [base+'.metadata.json',base+'.json',entry.name+'.json']){
+  for(const name of [entry.name+'_metadata.json',base+'_metadata.json',base+'.metadata.json',
+    base+'.json',entry.name+'.json','opus_metadata.json']){
     try{
       const handle=await entry.parentHandle.getFileHandle(name);
       const f=await handle.getFile();
       if(f.size>256*1024)continue;
       const data=JSON.parse(await f.text());
-      if(data&&typeof data==='object'&&!Array.isArray(data))return data;
+      if(data&&typeof data==='object'&&!Array.isArray(data)){
+        // Generic batch sidecar must identify this recording explicitly.
+        if(name==='opus_metadata.json'&&String(data.recordingId||'').toLowerCase()!==
+          base.toLowerCase()&&!String(data.filePath||'').endsWith('/'+entry.name))continue;
+        if(data.recordingId&&String(data.recordingId).toLowerCase()!==base.toLowerCase())
+          throw Error('Sidecar recordingId does not match audio filename.');
+        return data;
+      }
     }catch(e){
       if(e?.name==='NotFoundError')continue;
       // Invalid JSON and permission errors are visible via the operations console.
