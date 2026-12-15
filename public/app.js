@@ -145,12 +145,65 @@ async function api(endpoint, options={}){
   }
   return data;
 }
+// Privacy-safe backend diagnostics: statuses and codes only, never customer data.
+function renderServiceDiagnostics(data){
+  const health=data?.health||{},log=data?.logs||{},events=Array.isArray(log.events)?log.events:[];
+  const level=['ok','warning','error'].includes(health.level)?health.level:'neutral';
+  const badge=$('opsOverallBadge');
+  badge.className='ops-health-badge ops-health-'+level;
+  badge.textContent=health.label||'Status unknown';
+  const active=Array.isArray(health.activeFailures)?health.activeFailures:[];
+  const notices=Array.isArray(health.notices)?health.notices:[];
+  $('opsHealthSummary').textContent=active.length?active.join(' · '):
+    notices.length?notices.join(' · '):
+    'No current configuration issues detected. External provider connectivity is not continuously tested.';
+  $('opsFailuresCount').textContent=(Number(log.lastHourErrors)||0)+
+    ' errors and '+(Number(log.lastHourWarnings)||0)+' warnings logged in the last 60 minutes.';
+  $('opsLogCount').textContent=events.length+' recent events';
+  const panel=$('opsEventLog');
+  panel.replaceChildren();
+  if(!events.length){
+    const empty=document.createElement('p');
+    empty.className='helper';
+    empty.textContent='No diagnostic events recorded in this pod session.';
+    panel.append(empty);
+    return;
+  }
+  for(const event of events){
+    const row=document.createElement('div');row.className='ops-event';
+    const at=document.createElement('time');at.className='ops-event-time';
+    at.textContent=event.at?new Date(event.at).toLocaleString():'';
+    const category=document.createElement('span');category.className='ops-event-label';
+    category.dataset.level=event.level||'info';
+    category.textContent=(event.level||'info')+' · '+(event.component||'api');
+    const body=document.createElement('div');body.className='ops-event-body';
+    const code=document.createElement('strong');code.textContent=event.code||'UNKNOWN';
+    const summary=document.createElement('small');
+    summary.textContent=(event.summary||'Operation event')+
+      (event.httpStatus?' (HTTP '+event.httpStatus+')':'');
+    body.append(code,summary);
+    row.append(at,category,body);panel.append(row);
+  }
+}
+function unavailableDiagnosticPanel(){
+  $('opsOverallBadge').className='ops-health-badge ops-health-error';
+  $('opsOverallBadge').textContent='Diagnostics unavailable';
+  $('opsHealthSummary').textContent='Unable to retrieve backend health status.';
+  $('opsFailuresCount').textContent='Recent failure counts not available.';
+  $('opsLogCount').textContent='Unavailable';
+  const el=$('opsEventLog');el.replaceChildren();
+  const msg=document.createElement('p');msg.className='helper';
+  msg.textContent='Backend diagnostics could not be loaded. Check EKS pod logs and service networking.';
+  el.append(msg);
+}
+
 async function health(){
   try{
     const r=await fetch('/api/diagnostics',{cache:'no-store'});
     const d=await r.json();
     if(!r.ok||!d.ok)throw new Error('Diagnostics endpoint unavailable');
     const i=d.integrations||{},config=d.storage||{},ops=d.operations||{};
+    renderServiceDiagnostics(d);
     const configured=i.transcriptionConfigured&&i.intelligenceConfigured;
     $('engineStatus').textContent=configured?'Application online · providers configured':'Application online · setup incomplete';
     $('engineStatus').style.color='#16886e';
@@ -171,6 +224,7 @@ async function health(){
     $('engineStatus').textContent='Backend diagnostics unavailable';
     $('engineStatus').style.color='#ba5964';
     $('protectionStatus').textContent='Cannot retrieve API diagnostics';
+    unavailableDiagnosticPanel();
     for(const id of ['opsAppStatus','opsStoreStatus','opsS3Status','opsIamStatus',
       'opsTranscriptionStatus','opsApimStatus'])$(id).textContent='Unavailable';
   }
@@ -656,6 +710,7 @@ async function refreshCorporateOperations(){
     const r=await fetch('/api/diagnostics',{cache:'no-store'});
     const data=await r.json();
     if(!r.ok||!data.ok)throw Error('Operations API unavailable');
+    renderServiceDiagnostics(data);
     const ops=data.operations||{};
     // Don't overwrite browser-local queue counters while local folder mode is active.
     if($('configInputType').value!=='local'){
@@ -687,6 +742,7 @@ async function refreshCorporateOperations(){
   }catch(error){
     $('queueStatus').textContent='Could not read live Operations status: '+error.message;
     $('opsAppStatus').textContent='Diagnostics unavailable';
+    unavailableDiagnosticPanel();
   }
 }
 
