@@ -108,6 +108,7 @@ export function createAppServer(rawEnv=process.env,dependencies={}){
   const diagnostics=dependencies.diagnostics||createDiagnosticEvents({maxEvents:env.DIAGNOSTIC_LOG_MAX_EVENTS||150});
   let previousCentralStatus=null;
   let previousScannerFailureKey='';
+  let noAudioWarned=false;
   let processor=createS3Processor({...env,S3_PROCESS_ENABLED:'false'},applicationEnv);
   let scanSignature='';
   async function runtime(){
@@ -126,7 +127,7 @@ export function createAppServer(rawEnv=process.env,dependencies={}){
     }
     let effective;
     try{effective=central.status==='unavailable'
-      ?{...env,S3_INPUT_BUCKET:'',S3_OUTPUT_BUCKET:'',S3_PROCESS_ENABLED:'false'}
+      ?{...env,S3_PROCESS_ENABLED:'false'}
       :applyCentralStorage(env,central);}
     catch(error){
       central={...central,status:'invalid',errorCode:error.code||'STORAGE_SETTINGS_INVALID'};
@@ -154,6 +155,11 @@ export function createAppServer(rawEnv=process.env,dependencies={}){
       previousScannerFailureKey=failureKey;
     }
     if(!failureKey)previousScannerFailureKey='';
+    const hasOnlyNonAudio=processor.state.enabled&&
+      processor.state.scannedObjects>0&&processor.state.audioObjects===0;
+    if(hasOnlyNonAudio&&!noAudioWarned)
+      diagnostics.record({component:'scanner',code:'S3_NO_SUPPORTED_AUDIO',level:'warning'});
+    noAudioWarned=hasOnlyNonAudio;
     return {effective,central};
   }
   const origin=new URL(env.PUBLIC_ORIGIN||'http://localhost:8080').origin;
