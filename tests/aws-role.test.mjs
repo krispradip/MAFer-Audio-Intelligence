@@ -44,19 +44,65 @@ test('missing IAM role, ambiguous identity and missing AWS Region fail closed',(
     AWS_WEB_IDENTITY_TOKEN_FILE:irsa.AWS_WEB_IDENTITY_TOKEN_FILE}),{code:'AWS_REGION_MISSING'});
 });
 
-test('EKS readiness demands role identity, S3 settings and enterprise APIM independently',()=>{
+test('EKS app readiness does not depend on optional S3, IAM or APIM',()=>{
   const env={...irsa,S3_INPUT_BUCKET:'input',S3_OUTPUT_BUCKET:'output',
     S3_PROCESS_ENABLED:'false',TRANSCRIPTION_PROVIDER:'amazon',
     ANALYSIS_PROVIDER:'enterprise',ENTERPRISE_AI_ENDPOINT:'https://approved.invalid/openai/v1/chat/completions',
     ENTERPRISE_AI_API_KEY:'synthetic-test-key'};
   const configured=createAppServer(env).ready();
   assert.equal(configured.ready,true);
+  assert.equal(configured.applicationReady,true);
+  assert.equal(configured.transcriptionConfigured,true);
+  assert.equal(configured.intelligenceConfigured,true);
   assert.equal(configured.awsIamConfigured,true);
   assert.equal(configured.awsAuthMode,'irsa');
+
+  const noStorage=createAppServer({...env,S3_INPUT_BUCKET:'',S3_OUTPUT_BUCKET:''}).ready();
+  assert.equal(noStorage.ready,true);
+  assert.equal(noStorage.s3Configured,false);
+  assert.equal(noStorage.transcriptionConfigured,false);
+  assert.equal(noStorage.intelligenceConfigured,true);
+
   const noRole=createAppServer({...env,AWS_ROLE_ARN:'',AWS_WEB_IDENTITY_TOKEN_FILE:''}).ready();
-  assert.equal(noRole.ready,false);
+  assert.equal(noRole.ready,true);
+  assert.equal(noRole.transcriptionConfigured,false);
   assert.equal(noRole.awsAuthMode,'eks_identity_missing');
+
+  const noAPIM=createAppServer({...env,ENTERPRISE_AI_API_KEY:''}).ready();
+  assert.equal(noAPIM.ready,true);
+  assert.equal(noAPIM.intelligenceConfigured,false);
+  assert.equal(noAPIM.transcriptionConfigured,true);
+
   const staticKey=createAppServer({...env,AWS_ACCESS_KEY_ID:'reject'}).ready();
-  assert.equal(staticKey.ready,false);
+  assert.equal(staticKey.ready,true);
+  assert.equal(staticKey.transcriptionConfigured,false);
   assert.equal(staticKey.awsAuthMode,'static_keys_forbidden');
+});
+
+test('unconfigured S3 poller degrades only that capability, not the application',()=>{
+  const env={...irsa,S3_INPUT_BUCKET:'',S3_OUTPUT_BUCKET:'',S3_PROCESS_ENABLED:'true'};
+  const app=createAppServer(env);
+  assert.equal(app.ready().ready,true);
+  assert.equal(app.processor.state.ready,false);
+  assert.equal(app.processor.state.status,'not_configured');
+});
+
+test('/readyz returns HTTP 200 without S3 or APIM while status explains missing providers',async()=>{
+  const app=createAppServer({PORT:'0',PUBLIC_ORIGIN:'http://localhost:8080',S3_PROCESS_ENABLED:'false'});
+  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+  try{
+    const port=app.server.address().port;
+    const response=await fetch('http://127.0.0.1:'+port+'/readyz');
+    assert.equal(response.status,200);
+    const data=await response.json();
+    assert.equal(data.ready,true);
+    assert.equal(data.s3Configured,false);
+    assert.equal(data.transcriptionConfigured,false);
+    assert.equal(data.intelligenceConfigured,false);
+    const asset=await fetch('http://127.0.0.1:'+port+'/');
+    assert.equal(asset.status,200);
+    assert.match(await asset.text(),/Audio Intelligence/i);
+  }finally{
+    await new Promise(resolve=>app.server.close(resolve));
+  }
 });
