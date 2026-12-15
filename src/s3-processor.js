@@ -5,6 +5,8 @@ import {amazonTranscribeS3} from './aws-transcribe.js';
 import {handle as intelligenceAPI} from '../worker.mjs';
 import {deriveTimelineMetrics} from '../public/timeline-metrics.js';
 import {metadataFromJson,conversationIdFromFilename} from '../public/metadata.js';
+import {candidateGenesysMetadataKeys,matchesGenesysMetadata,
+  normalizedGenesysMetadata,recordingIdFromKey} from './genesys-recording-metadata.js';
 import {supportedAudioKey,conversationIdFromS3Key,genesysDateParts,
   mirroredS3OutputPrefix,s3FailureMarkerPath} from './genesys-s3-layout.js';
 
@@ -28,22 +30,39 @@ async function readJson(s3,bucket,key){
   return JSON.parse(text);
 }
 async function sourceMetadata(s3,bucket,key){
-  let parsed={};
-  const stem=key.replace(/\.[^./]+$/,'');
-  for(const candidate of [stem+'.metadata.json',stem+'.json',key+'.json']){
-    try{parsed=metadataFromJson(await readJson(s3,bucket,candidate));break;}
-    catch(e){if(e?.$metadata?.httpStatusCode===404||e?.name==='NoSuchKey')continue;throw e;}
+  const conversationFromPath=conversationIdFromS3Key(key);
+  let raw=null,metadataKey='';
+  for(const candidate of candidateGenesysMetadataKeys(key)){
+    let value;
+    try{value=await readJson(s3,bucket,candidate);}
+    catch(error){
+      if(error?.$metadata?.httpStatusCode===404||error?.name==='NoSuchKey'||
+        error?.name==='NotFound')continue;
+      throw error; // Access denied and malformed JSON must never be treated as missing.
+    }
+    if(!matchesGenesysMetadata(value,key,candidate,conversationFromPath)){
+      if(!candidate.endsWith('/opus_metadata.json'))
+        throw Object.assign(new Error('Genesys sidecar metadata does not match the audio recording.'),
+          {code:'GENESYS_METADATA_MISMATCH'});
+      continue; // Generic batch sidecar is ambiguous; never copy other agent IDs.
+    }
+    raw=value;metadataKey=candidate;break;
   }
+  const parsed=raw?metadataFromJson(raw):{};
+  const enriched=raw?normalizedGenesysMetadata(raw,conversationFromPath):{};
   const parts=key.split('/');
   const knownBU=['SHARE','VOX','Retail','AMBU'];
-  const tagged=parts.map(x=>x.replace(/^bu=/i,'')).find(x=>knownBU.some(v=>v.toLowerCase()===x.toLowerCase()));
+  const tagged=parts.map(x=>x.replace(/^bu=/i,''))
+    .find(x=>knownBU.some(v=>v.toLowerCase()===x.toLowerCase()));
   const bu=parsed.bu||knownBU.find(v=>v.toLowerCase()===String(tagged||'').toLowerCase())||'';
-  // Genesys Cloud puts the conversation ID in the directory name, not
-  // necessarily the recording's file name. Prefer trusted metadata when given.
-  const conversationId=parsed.conversationId||conversationIdFromS3Key(key)||
+  const conversationId=conversationFromPath||parsed.conversationId||
     conversationIdFromFilename(parts.at(-1));
-  return {...parsed,conversationId,bu,agentName:parsed.agentName||'',
-    brand:parsed.brand||'',market:parsed.market||'',s3Partition:genesysDateParts(key),
+  return {...parsed,...enriched,conversationId,
+    recordingId:enriched.recordingId||recordingIdFromKey(key),
+    bu,agentName:parsed.agentName||'',brand:parsed.brand||'',market:parsed.market||'',
+    s3Partition:genesysDateParts(key),
+    metadataAssociation:raw?'matched':'not_found_or_unmatched',
+    metadataKey:metadataKey||null,
     source:'S3 automatic ingestion'};
 }
 async function internalRequest(endpoint,data,env){
