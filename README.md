@@ -66,6 +66,14 @@ Core variables are represented in deploy/eks.example.yaml:
 
 The Configuration page **edits centrally persisted non-secret S3 paths and automatic-scan settings**. The backend authenticates administrator writes, persists values in SSM, and refreshes EKS scanner configuration without a Docker rebuild. Operations & Health reads the same effective configuration and reports missing dependencies separately. AWS IAM and enterprise APIM credentials remain server-side.
 
+## Operations & Health diagnostics
+
+The Operations & Health screen now shows a clearly labeled status badge (Failure detected, Attention / not verified, or No detected issues) and a list of recent sanitized operational events. API errors, connection-test failures, SSM failures and scanner failures produce timestamped, categorized entries. This is not a continuous third-party service health check: a provider can show Configured but not tested until a real operation succeeds.
+
+The backend keeps up to `DIAGNOSTIC_LOG_MAX_EVENTS` recent events (default 150) in bounded **per-pod memory** for the UI and simultaneously emits structured JSON event records to Kubernetes logs. Pod restarts clear the in-memory list. The events never intentionally contain audio, transcript text, interaction IDs, S3 object keys or secret values. Use corporate Kubernetes log aggregation for durable, cross-pod history and retention.
+
+The application continues starting when S3 is missing; missing optional S3 is an Attention notice, not a process readiness failure. The current MAFerLens APIM key and model settings remain unchanged.
+
 ## Build and validation
 
 ~~~sh
@@ -85,7 +93,7 @@ The corporate image copies worker.mjs as an internal API module only. It does no
 - GET /api/config — effective S3/provider settings, no secrets
 - GET /api/operations — S3 scanner status, centrally saved storage state and provider configuration (scanner counters are per-pod)
 - GET /api/connections/health — IAM-authenticated S3 list-access check, with safe auth mode; **not** a live Transcribe/APIM test
-- GET /api/diagnostics — combined health of app, storage store, IAM, Transcribe, APIM and S3 scanner
+- GET /api/diagnostics — combined health of app, storage store, IAM, Transcribe, APIM and S3 scanner; includes bounded sanitized recent error/warning events, counts and an overall state badge
 - GET /api/storage/settings — globally saved storage settings
 - POST /api/storage/settings — authorized save to AWS SSM Parameter Store
 - POST /api/storage/test — admin-authorized S3 IAM list-access check (no write or Transcribe job)
