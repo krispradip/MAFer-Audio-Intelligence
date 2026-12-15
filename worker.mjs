@@ -4,7 +4,7 @@ import {awsRoleStatus} from './src/aws-role.js';
 import {enterpriseChatJSON} from './src/enterprise-ai.js';
 /** MAFer Audio Intelligence live MVP. No synthetic responses or persistent customer data. */
 export const MAX_AUDIO_BYTES = 24 * 1024 * 1024;
-const ALLOWED = new Set(['mp3','wav','m4a','aac','flac','ogg','webm','mp4','mpeg','mpga']);
+const ALLOWED = new Set(['mp3','wav','m4a','aac','flac','ogg','opus','webm','mp4','mpeg','mpga']);
 const HEADER = { 'content-type':'application/json; charset=utf-8', 'cache-control':'no-store', 'x-content-type-options':'nosniff', 'referrer-policy':'no-referrer' };
 const json = (body, status=200) => new Response(JSON.stringify(body), {status, headers:HEADER});
 const fail = (status, code, detail, stage) => json({ok:false, error:{code, message:detail, ...(stage?{stage}:{})}},status);
