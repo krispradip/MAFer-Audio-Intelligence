@@ -64,7 +64,9 @@ const publicConfig=(env,central)=>({
     state:central.status,
     persistence:'AWS SSM Parameter Store',
     globallyShared:central.status==='configured'||central.status==='empty',
-    canSave:central.status!=='not_configured'&&central.status!=='unavailable'
+    canSave:central.status!=='not_configured'&&central.status!=='unavailable'&&
+      Boolean(env.CONFIG_ADMIN_TOKEN&&!String(env.CONFIG_ADMIN_TOKEN).startsWith('vault:')),
+    adminAccessConfigured:Boolean(env.CONFIG_ADMIN_TOKEN&&!String(env.CONFIG_ADMIN_TOKEN).startsWith('vault:'))
   },
   transcriptionProvider:env.TRANSCRIPTION_PROVIDER||'amazon',
   analysisProvider:env.ANALYSIS_PROVIDER||'enterprise',
