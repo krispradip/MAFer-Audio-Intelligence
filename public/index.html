@@ -64,14 +64,20 @@
   <p class="helper" id="queueStatus">No automatic folder configured.</p><div id="queueItems" class="queue-items" aria-live="polite"></div>
   </div></section>
 <div class="rail"><section class="panel rail-card"><div class="panel-title"><h2>Processing monitor</h2></div><div class="panel-body"><div class="statusline"><span id="sttDot" class="statusdot"></span><div><b>Speech recognition</b><small id="sttState">Not started</small></div></div><div class="statusline"><span id="rolesDot" class="statusdot"></span><div><b>Speaker identification</b><small id="rolesState">Waiting for audio</small></div></div><div class="statusline"><span id="llmDot" class="statusdot"></span><div><b>AI intelligence</b><small id="llmState">Not started</small></div></div><div class="statusline"><span id="qaDot" class="statusdot"></span><div><b>QA handoff</b><small id="qaState">No export available</small></div></div></div></section>
-<section class="panel rail-card"><div class="panel-title"><h2>Service configuration</h2></div><div class="panel-body"><p class="tiny">Credentials are resolved on the EKS server from approved Vault bindings and AWS Pod Identity. Verify corporate ingress authentication before processing real customer audio.</p><div class="service-detail"><span>Live processing configuration</span><strong id="protectionStatus">Checking…</strong></div><div class="service-detail"><span>Transcription model</span><strong id="sttModel">—</strong></div><div class="service-detail"><span>Analysis model</span><strong id="llmModel">—</strong></div><div class="service-detail"><span>Last request</span><strong id="lastRequest">None</strong></div><button id="refreshHealth" class="button outline fill">↻ Check configuration</button><p class="tiny">Configured status is not a claim that a provider call has succeeded. Real upload requests verify connectivity.</p></div></section>
+<section class="panel rail-card"><div class="panel-title"><h2>Service configuration</h2></div><div class="panel-body"><p class="tiny">Credentials are resolved on the EKS server from approved Vault bindings and AWS Pod Identity. Verify corporate ingress authentication before processing real customer audio.</p><div class="service-detail"><span>Application</span><strong id="opsAppStatus">Checking…</strong></div>
+  <div class="service-detail"><span>Central configuration</span><strong id="opsStoreStatus">Checking…</strong></div>
+  <div class="service-detail"><span>S3 storage</span><strong id="opsS3Status">Checking…</strong></div>
+  <div class="service-detail"><span>AWS IAM</span><strong id="opsIamStatus">Checking…</strong></div>
+  <div class="service-detail"><span>Amazon Transcribe</span><strong id="opsTranscriptionStatus">Checking…</strong></div>
+  <div class="service-detail"><span>MAFerLens APIM</span><strong id="opsApimStatus">Checking…</strong></div>
+  <div class="service-detail"><span>Live processing configuration</span><strong id="protectionStatus">Checking…</strong></div><div class="service-detail"><span>Transcription model</span><strong id="sttModel">—</strong></div><div class="service-detail"><span>Analysis model</span><strong id="llmModel">—</strong></div><div class="service-detail"><span>Last request</span><strong id="lastRequest">None</strong></div><button id="refreshHealth" class="button outline fill">↻ Check configuration</button><p class="tiny">Configured status is not a claim that a provider call has succeeded. Real upload requests verify connectivity.</p></div></section>
 <section class="panel rail-card"><div class="panel-title"><h2>Processing safeguards</h2></div><div class="panel-body"><p class="small-item">✓ No synthetic transcript or summary fallback</p><p class="small-item">✓ Timestamp validation blocks invalid output</p><p class="small-item">✓ Human confirmation of speaker roles</p><p class="small-item">✓ No fabricated CRM updates or QA scores</p><p class="tiny">Audio is sent to the configured Amazon Transcribe service when that provider is active. Production recordings require approved IAM, ingress authentication, security and retention controls.</p></div></section></div>
 </section>
 <section id="pageConfig" class="app-page" data-page="configuration" hidden>
 <section id="configPanel" class="panel config-panel">
   <div class="panel-title"><div><span class="section-num">CONFIGURATION</span><h2>Sources, destinations & processing</h2></div><span class="pill blue">Connections</span></div>
   <div class="panel-body">
-    <p class="helper">Choose local folders/downloads for testing, or enter approved S3 paths when DevOps provisions them. S3 locations are saved in this browser for manual requests; EKS automatic S3 scanning remains managed by DevOps. AWS uses IAM role-based access; no AWS keys are entered here.</p>
+    <p class="helper">Configure shared storage for the whole transcription service. Approved S3 paths and background scanning settings are saved centrally in AWS Systems Manager Parameter Store. AWS uses the EKS IAM role (IRSA); no AWS access keys are entered here. Local folders and downloads remain available for testing.</p>
     <div class="config-grid" id="corporateConfiguration">
       <div class="config-group"><h3>S3 input / transcription staging</h3><label>Approved S3 bucket and prefix
         <input id="runtimeInputLocation" inputmode="url" autocomplete="off" spellcheck="false" placeholder="s3://approved-bucket/01_Incoming/"></label>
@@ -86,13 +92,20 @@
       <div class="config-group"><h3>Intelligence analysis</h3><label>Active provider and model
         <input id="runtimeAnalysisProvider" readonly></label></div>
     </div>
-    <div class="buttons">
-      <button type="button" class="button primary" id="saveS3Paths">Save S3 Paths</button>
-      <button type="button" class="button outline" id="corporateHealthCheck">Test S3 Connection</button>
-      <span class="helper" id="corporateConfigStatus" role="status">S3 paths are optional until storage is provisioned.</span>
+    <div class="config-grid">
+      <div class="config-group"><label><input type="checkbox" id="s3ScanEnabled"> Enable unattended S3 folder scanning when both paths are configured</label>
+        <p class="tiny">Switching on activates the EKS scanner centrally. New settings propagate to running pods.</p></div>
+      <div class="config-group"><label>Administrator configuration token (not saved in browser)
+        <input type="password" id="s3AdminToken" autocomplete="off" placeholder="Enter approved admin token to Save or Test"></label>
+        <p class="tiny">Write access must be authorized by DevOps. The token is separate from the shared MAFerLens APIM credential.</p></div>
     </div>
-    <p class="tiny">Save stores non-secret paths in this browser only, not globally for other users. Testing confirms IAM-authorized list access, not S3 write permissions. Background scanning needs a separate EKS Helm configuration. The existing MAFerLens APIM secret stays managed through Vault.</p>
-    <details class="local-browser-options" open><summary>Input and output modes — Manual, Local or S3</summary>
+    <div class="buttons">
+      <button type="button" class="button primary" id="saveS3Paths">Save Shared Settings</button>
+      <button type="button" class="button outline" id="corporateHealthCheck">Test S3 Connection</button>
+      <span class="helper" id="corporateConfigStatus" role="status">Reading centrally managed configuration.</span>
+    </div>
+    <p class="tiny">Saved S3 settings apply to the service, not just this browser. Testing verifies IAM-authorized list access only. The existing MAFerLens APIM endpoint and Vault secret are unchanged.</p>
+    <details class="local-browser-options" open><summary>Local testing and manual input/output modes</summary>
     <div class="config-grid">
       <div class="config-group">
         <h3>Input folder</h3>
@@ -100,7 +113,7 @@
           <select id="configInputType">
             <option value="manual">Manual upload only</option>
             <option value="local">Local HDD folder — automatic while this page is open</option>
-            <option value="s3">S3 managed by EKS</option>
+            <option value="s3">Central S3 scanner (EKS)</option>
           </select>
         </label>
         <button type="button" class="button outline" id="selectInputFolder">Choose input folder</button>
@@ -113,7 +126,7 @@
           <select id="configOutputType">
             <option value="download">Automatic JSON download</option>
             <option value="local">Local HDD folder</option>
-            <option value="s3" disabled>S3 bucket — approved manual publication</option>
+            <option value="s3" disabled>Shared S3 output (EKS)</option>
           </select>
         </label>
         <button type="button" class="button outline" id="selectOutputFolder">Choose output folder</button>
