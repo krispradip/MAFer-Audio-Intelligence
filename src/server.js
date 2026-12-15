@@ -124,10 +124,14 @@ export function createAppServer(rawEnv=process.env,dependencies={}){
     const sig=[effective.S3_INPUT_BUCKET,effective.S3_INPUT_PREFIX,
       effective.S3_OUTPUT_BUCKET,effective.S3_OUTPUT_PREFIX,effective.S3_PROCESS_ENABLED].join('|');
     if(sig!==scanSignature){
-      processor.stop();
-      processor=createS3Processor(effective,{...applicationEnv,...effective});
-      scanSignature=sig;
-      if(server.listening)processor.start();
+      // Do not run two scanners against the same recordings while switching
+      // bucket/prefix settings; apply the change once the active scan is idle.
+      if(processor.state?.status!=='scanning'&&!processor.state?.current){
+        processor.stop();
+        processor=createS3Processor(effective,{...applicationEnv,...effective});
+        scanSignature=sig;
+        if(server.listening)processor.start();
+      }
     }
     return {effective,central};
   }
