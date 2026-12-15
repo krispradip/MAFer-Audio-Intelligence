@@ -1,10 +1,11 @@
 import {randomUUID} from 'node:crypto';
 import {awsRoleOptions} from './aws-role.js';
-import {S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand} from '@aws-sdk/client-s3';
+import {S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, CopyObjectCommand} from '@aws-sdk/client-s3';
+import {isOpusFile,isOggOpusHeader,opusInputError,encodedCopySource} from './opus-media.js';
 import {TranscribeClient, StartTranscriptionJobCommand, GetTranscriptionJobCommand} from '@aws-sdk/client-transcribe';
 
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-const audioExtensions=new Set(['wav','mp3','mp4','flac','ogg','webm','m4a','amr']);
+const audioExtensions=new Set(['wav','mp3','mp4','flac','ogg','opus','webm','m4a','amr']);
 const safePrefix=p=>String(p||'').replace(/^\/+/, '').replace(/\/+/g,'/');
 const seconds=v=>Number.isFinite(Number(v))?Math.round(Number(v)*1000):null;
 function wordText(item){
@@ -70,6 +71,30 @@ async function fetchJson(s3,bucket,key){
   const raw=await response.Body.transformToString();
   return JSON.parse(raw);
 }
+async function compatibleBatchMedia(s3,{inputBucket,inputKey,outputBucket,outputPrefix,jobName}){
+  if(!isOpusFile(inputKey))
+    return {bucket:inputBucket,key:inputKey,mediaFormat:null,stagingKey:null};
+  // Range GET validates both the container and the codec without downloading
+  // or loading the entire recording into Node's memory.
+  const head=await s3.send(new GetObjectCommand({
+    Bucket:inputBucket,Key:inputKey,Range:'bytes=0-255'
+  }));
+  const bytes=await head.Body.transformToByteArray();
+  if(!isOggOpusHeader(bytes))throw opusInputError();
+  const stagingKey=objectKey(outputPrefix,'_transcribe_inputs/'+jobName+'.ogg');
+  try{
+    await s3.send(new CopyObjectCommand({
+      Bucket:outputBucket,Key:stagingKey,
+      CopySource:encodedCopySource(inputBucket,inputKey),
+      ContentType:'audio/ogg',MetadataDirective:'REPLACE'
+    }));
+  }catch{
+    throw Object.assign(new Error('Could not stage verified Ogg Opus recording as Ogg for batch transcription. Check S3 read/copy/write and KMS permissions.'),
+      {code:'OPUS_STAGING_COPY_FAILED',stage:'opus-s3-staging'});
+  }
+  return {bucket:outputBucket,key:stagingKey,mediaFormat:'ogg',stagingKey};
+}
+
 export async function amazonTranscribeS3({inputBucket,inputKey,requestedLanguage='',env,outputBucket=null,outputKeyPrefix=null}){
   const destination=outputBucket||env.S3_OUTPUT_BUCKET;
   if(!inputBucket||!inputKey||!destination)
@@ -78,8 +103,14 @@ export async function amazonTranscribeS3({inputBucket,inputKey,requestedLanguage
   const id=randomUUID().replace(/-/g,'');
   const jobName='mafer-'+id;
   const resultKey=objectKey(outputKeyPrefix||env.S3_OUTPUT_PREFIX||'03_Completed/','_transcribe_jobs/'+jobName+'.json');
-  const mediaUri='s3://'+inputBucket+'/'+inputKey.split('/').map(encodeURIComponent).join('/');
+  const media=await compatibleBatchMedia(s3,{
+    inputBucket,inputKey,outputBucket:destination,
+    outputPrefix:outputKeyPrefix||env.S3_OUTPUT_PREFIX||'03_Completed/',jobName
+  });
+  try{
+  const mediaUri='s3://'+media.bucket+'/'+media.key.split('/').map(encodeURIComponent).join('/');
   const input={TranscriptionJobName:jobName,Media:{MediaFileUri:mediaUri},
+    ...(media.mediaFormat?{MediaFormat:media.mediaFormat}:{}),
     OutputBucketName:destination,OutputKey:resultKey,
     Settings:{ShowSpeakerLabels:true,MaxSpeakerLabels:Math.min(10,Math.max(2,Number(env.MAX_SPEAKERS||5)))},
     ...languageSettings(requestedLanguage,env)};
@@ -106,7 +137,21 @@ export async function amazonTranscribeS3({inputBucket,inputKey,requestedLanguage
   const segments=transcribeSegments(raw);
   return {segments,language:job.LanguageCode||(Array.isArray(job.LanguageCodes)?job.LanguageCodes.map(x=>x.LanguageCode).join(', '):'Auto-detected'),
     speakerIds:[...new Set(segments.map(s=>s.speakerId))],
-    provider:{transcriptionModel:'amazon-transcribe',region,jobName,provider:'amazon'},transcriptionOutput:{bucket:destination,key:resultKey}};
+    provider:{transcriptionModel:'amazon-transcribe',region,jobName,provider:'amazon',
+      sourceEncoding:media.mediaFormat==='ogg'?'ogg-opus':'native'},
+    transcriptionOutput:{bucket:destination,key:resultKey}};
+  }finally{
+    // The Genesys source is never touched. Remove only the compatibility copy
+    // once the batch job no longer needs it (also on job failure/timeout).
+    if(media.stagingKey){
+      try{await s3.send(new DeleteObjectCommand({Bucket:destination,Key:media.stagingKey}));}
+      catch{
+        console.warn(JSON.stringify({event:'mafer_operational_diagnostic',
+          level:'warning',component:'transcription',
+          code:'OPUS_STAGING_CLEANUP_FAILED'}));
+      }
+    }
+  }
 }
 export async function amazonTranscribeUpload(file,requestedLanguage,env){
   const bucket=env.S3_INPUT_BUCKET;
