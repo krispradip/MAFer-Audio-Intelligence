@@ -4,7 +4,7 @@
  * A conversation's source hierarchy is mirrored under the configured output
  * master folder, with a stable per-recording run ID to avoid collisions.
  */
-const SUPPORTED_AUDIO=/\.(mp3|wav|m4a|aac|flac|ogg|webm|mp4|amr)$/i;
+const SUPPORTED_AUDIO=/\.(mp3|wav|m4a|aac|flac|ogg|opus|webm|mp4|amr)$/i;
 const ID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const segments=s=>String(s||'').split('/').filter(Boolean);
 const trim=s=>String(s||'').replace(/^\/+|\/+$/g,'');
