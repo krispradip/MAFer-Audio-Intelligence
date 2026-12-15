@@ -46,8 +46,9 @@ test('same-bucket input/output with non-overlapping prefixes and spaces passes v
   assert.equal(helmFallback.S3_INPUT_PREFIX,inputPrefix);
   assert.equal(helmFallback.S3_OUTPUT_PREFIX,outputPrefix);
   assert.equal(helmFallback.S3_PROCESS_ENABLED,'false');
-  assert.throws(()=>validateCentralStorage(env,{inputUri,
-    outputUri:'s3://external-genesys-cloud-2/'+tenant+'/nested/',scanEnabled:true}),
+  assert.throws(()=>validateCentralStorage(
+    {...env,S3_ALLOWED_OUTPUT_PREFIXES:tenant+'/'},
+    {inputUri,outputUri:'s3://external-genesys-cloud-2/'+tenant+'/nested/',scanEnabled:true}),
     {code:'S3_PATH_INVALID'});
 });
 test('non-audio JSON objects produce visible operational attention instead of silent success',async()=>{
